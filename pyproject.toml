@@ -58,6 +58,7 @@ Documentation = "https://sigima.readthedocs.io/"
 
 [project.optional-dependencies]
 opencv = ["opencv-python-headless >= 4.10.0.84"]
+nifti = ["nibabel >= 5.3"]
 dev = ["build", "babel","ruff", "pylint", "Coverage", "pre-commit", "setuptools", "wheel"]
 doc = [
     "sphinx",
@@ -73,6 +74,7 @@ doc = [
     "plotpy",
     "matplotlib",
     "opencv-python-headless >= 4.10.0.84",
+    "nibabel >= 5.3",
 ]
 test = ["pytest", "pytest-xvfb", "jsonschema >= 4"]
 qt = ["qtpy", "PyQt5", "plotpy"]
