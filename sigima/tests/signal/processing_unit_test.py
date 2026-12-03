@@ -291,7 +291,7 @@ def test_signal_offset_correction() -> None:
     imin, imax = 0, 20
     p = sigima.objects.ROI1DParam.create(xmin=src.x[imin], xmax=src.x[imax])
     dst = sigima.proc.signal.offset_correction(src, p)
-    exp = src.data - np.mean(src.data[imin:imax])
+    exp = src.data - np.mean(src.data[imin : imax + 1])
     check_array_result("OffsetCorrection", dst.data, exp)
 
 
