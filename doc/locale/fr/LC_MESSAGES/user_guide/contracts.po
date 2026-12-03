@@ -54,6 +54,9 @@ msgstr "Certaines règles s'appliquent à toutes les opérations, ou à une fami
 msgid "the selection of image pixels by regions of interest (``sigima.image.roi.pixel_centers``, :data:`sigima.proc.contracts.IMAGE_ROI_CONVENTION`), recorded when an input image carries regions of interest or when the operation takes image regions of interest as parameters (ROI extraction, erasing, offset correction);"
 msgstr "la sélection des pixels d'une image par les régions d'intérêt (``sigima.image.roi.pixel_centers``, :data:`sigima.proc.contracts.IMAGE_ROI_CONVENTION`), enregistrée lorsqu'une image d'entrée porte des régions d'intérêt ou lorsque l'opération prend des régions d'intérêt d'image en paramètres (extraction de ROI, effacement, correction d'offset) ;"
 
+msgid "the selection of signal samples by regions of interest (``sigima.signal.roi.sample_values``, :data:`sigima.proc.contracts.SIGNAL_ROI_CONVENTION`), recorded when an input signal carries regions of interest or when the operation takes signal regions of interest as parameters;"
+msgstr "la sélection des échantillons d’un signal par les régions d’intérêt (``sigima.signal.roi.sample_values``, :data:`sigima.proc.contracts.SIGNAL_ROI_CONVENTION`), enregistrée lorsqu’un signal d’entrée porte des régions d’intérêt ou que l’opération en prend en paramètres ;"
+
 msgid "the alignment of signals on a common X grid, for operations combining several signals (``sigima.signal.x_alignment.*`` policies)."
 msgstr "l'alignement des signaux sur une grille X commune, pour les opérations combinant plusieurs signaux (politiques ``sigima.signal.x_alignment.*``)."
 
