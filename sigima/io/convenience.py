@@ -18,7 +18,7 @@ import guidata.dataset as gds
 from sigima.config import _
 from sigima.io.base import IOAction
 from sigima.io.common.basename import format_basenames
-from sigima.io.image.base import ImageIORegistry
+from sigima.io.image.base import ImageIORegistry, ImageStackFormatBase
 from sigima.io.image.export import (
     ImageExportParam,
     prepare_image_for_export,
@@ -127,9 +127,11 @@ def read_images(
     Args:
         filename: File name.
         param: Optional format-specific read parameters. Formats without
-         parameter support reject non-None values. For example, a
-         :py:class:`sigima.io.NiftiImageImportParam` selects a range of slices of a
-         NIfTI volume: one image is returned per slice.
+         parameter support reject non-None values. For example, an
+         :py:class:`sigima.io.ImageStackImportParam` selects a range of images of a
+         file holding several of them (slices of a NIfTI volume, pages of a TIFF
+         stack, frames of an Andor SIF file): one image is returned per index.
+         Without it, every image of the file is read.
 
     Returns:
         List of images.
@@ -140,9 +142,10 @@ def read_images(
 def read_image(filename: str, *, param: gds.DataSet | None = None) -> ImageObj:
     """Read an image from a file.
 
-    When the file holds several images, such as TIFF stacks, or when ``param``
-    selects several of them (e.g. a range of slices of a NIfTI volume), only the
-    first one is returned: use :py:func:`read_images` to get all of them.
+    When the file holds several images, such as TIFF stacks or NIfTI volumes, and
+    ``param`` is None, only the first image is read. When ``param`` selects several
+    images, only the first one is returned: use :py:func:`read_images` to get all
+    of them.
 
     Args:
         filename: File name.
@@ -152,6 +155,10 @@ def read_image(filename: str, *, param: gds.DataSet | None = None) -> ImageObj:
     Returns:
         Image.
     """
+    if param is None:
+        fmt = ImageIORegistry.get_format(filename, IOAction.LOAD)
+        if isinstance(fmt, ImageStackFormatBase):
+            return fmt.read_first(filename)
     return read_images(filename, param=param)[0]
 
 

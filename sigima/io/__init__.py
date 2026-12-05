@@ -70,6 +70,37 @@ applications can invert the display. Writing RAW files is not supported.
 
 .. autodataset:: sigima.io.RawImageImportParam
 
+Multi-image files
+^^^^^^^^^^^^^^^^^
+
+Some files hold several images of the same size: slices of a NIfTI volume, pages of
+a TIFF stack, frames of an Andor SIF file or of other multi-frame formats. Without
+read parameters, :py:func:`read_images` returns all of them, and
+:py:func:`read_image` returns only the first one. An
+:py:class:`ImageStackImportParam` instance selects a range of images, in the order
+of the file: bounds are included and indexed from zero, and one image is returned
+per index, by increasing index. NIfTI volumes, TIFF stacks and SIF files decode only
+the selected images. :py:func:`get_image_stack_info` describes a file without
+decoding its images (for the other multi-frame formats, the file may be read
+entirely), e.g. to ask which images to read: it returns None for formats that hold
+a single image. Images read from a file holding several images get a ``stack``
+metadata entry: their index in the file (``index``), the number of images of the
+file (``count``) and the kind of these images (``axis``: ``"slice"``, ``"page"`` or
+``"frame"``).
+
+.. code-block:: python
+
+    from sigima.io import ImageStackImportParam, get_image_stack_info, read_images
+
+    info = get_image_stack_info("stack.tif")
+    selection = ImageStackImportParam.create(first_slice=2, last_slice=4)
+    images = read_images("stack.tif", param=selection)
+    assert len(images) == 3
+
+.. autodataset:: sigima.io.ImageStackImportParam
+.. autofunction:: get_image_stack_info
+.. autoclass:: ImageStackInfo
+    :members: axis_label, is_stack, slice_nbytes, default_selection
 NIfTI image import
 ^^^^^^^^^^^^^^^^^^
 
@@ -319,12 +350,15 @@ from sigima.io.image import (
     ImageExportOptionSpec,
     ImageExportParam,
     ImageIORegistry,
+    ImageStackImportParam,
+    ImageStackInfo,
     NiftiImageImportParam,
     NiftiImageInfo,
     RawImageImportParam,
     encode_image_export_data,
     get_image_export_capabilities,
     get_image_export_writer_kwargs,
+    get_image_stack_info,
     get_nifti_image_info,
     get_supported_export_dtypes,
     prepare_image_export_preview,
@@ -345,6 +379,8 @@ __all__ = [
     "ImageExportOptionSpec",
     "ImageExportParam",
     "ImageIORegistry",
+    "ImageStackImportParam",
+    "ImageStackInfo",
     "NiftiImageImportParam",
     "NiftiImageInfo",
     "RawImageImportParam",
@@ -354,6 +390,7 @@ __all__ = [
     "encode_image_export_data",
     "get_image_export_capabilities",
     "get_image_export_writer_kwargs",
+    "get_image_stack_info",
     "get_nifti_image_info",
     "get_supported_export_dtypes",
     "prepare_image_export_preview",

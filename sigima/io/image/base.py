@@ -7,8 +7,9 @@ Image I/O registry
 from __future__ import annotations
 
 import abc
+import dataclasses
 import os.path as osp
-from typing import Sequence, cast
+from typing import ClassVar, Iterator, Literal, Sequence, cast
 
 import guidata.dataset as gds
 import numpy as np
@@ -233,12 +234,246 @@ class SingleImageFormatBase(ImageFormatBase):
         raise UnsupportedFormatOperationError(f"Writing to {filename} is not supported")
 
 
-class MultipleImagesFormatBase(SingleImageFormatBase, abc.ABC):
-    """Base image format object for multiple images (e.g., SIF or SPE).
+#: Metadata key of the position of an image in the stack it was read from
+STACK_METADATA_KEY = "stack"
 
-    Works with read function that returns a NumPy array of 3 dimensions, where
-    the first dimension is the number of images.
+#: Axes along which the images of a stack are indexed
+StackAxis = Literal["slice", "page", "frame"]
+
+
+class ImageStackImportParam(gds.DataSet, title=_("Image stack import")):
+    """Range of images to read from a file holding several images.
+
+    Bounds are included and indexed from zero, in the order of the file: slices of
+    a NIfTI volume, pages of a TIFF stack, frames of an Andor SIF file, etc. A single
+    image is a range whose bounds are equal.
     """
+
+    first_slice = gds.IntItem(_("First image"), default=0, min=0)
+    last_slice = gds.IntItem(_("Last image"), default=0, min=0)
+
+    @staticmethod
+    def create(
+        first_slice: int = 0, last_slice: int | None = None, **kwargs
+    ) -> ImageStackImportParam:
+        """Create image stack import parameters.
+
+        Args:
+            first_slice: Index of the first image to read.
+            last_slice: Index of the last image to read (included). Defaults to
+             ``first_slice`` (single image).
+
+        Returns:
+            Image stack import parameters.
+        """
+        if kwargs:
+            names = ", ".join(sorted(kwargs))
+            raise TypeError(f"Unexpected image stack parameters: {names}")
+        param = ImageStackImportParam()
+        param.first_slice = first_slice
+        param.last_slice = first_slice if last_slice is None else last_slice
+        return param
+
+
+@dataclasses.dataclass(frozen=True)
+class ImageStackInfo:
+    """Description of a file holding one or several images, read without its pixels.
+
+    Returned by :func:`sigima.io.get_image_stack_info`, e.g. to ask which images to
+    read with :class:`ImageStackImportParam`.
+
+    Attributes:
+        filename: File name.
+        format_name: Name of the format, e.g. ``"NIfTI-1"``, ``"TIFF"``.
+        width: Number of columns of the images.
+        height: Number of rows of the images.
+        slice_count: Number of images of the file.
+        data_dtype: Data type stored in the file.
+        image_dtype: Data type of the images read.
+        axis: Kind of the images of the stack: ``"slice"``, ``"page"`` or
+         ``"frame"``.
+        default_range: Selection suggested by default to applications:
+         ``"center"`` (central image) or ``"all"`` (every image).
+        spatial_unit: Spatial unit declared by the file, empty if unknown.
+        details: Optional translated format-specific information.
+    """
+
+    filename: str
+    format_name: str
+    width: int
+    height: int
+    slice_count: int
+    data_dtype: str
+    image_dtype: str
+    axis: StackAxis = "frame"
+    default_range: Literal["center", "all"] = "all"
+    spatial_unit: str = ""
+    details: str = ""
+
+    @property
+    def axis_label(self) -> str:
+        """Translated plural name of the images, e.g. ``"slices"``."""
+        labels = {"slice": _("slices"), "page": _("pages"), "frame": _("frames")}
+        return labels[self.axis]
+
+    @property
+    def is_stack(self) -> bool:
+        """True if the file holds several images."""
+        return self.slice_count > 1
+
+    @property
+    def slice_nbytes(self) -> int:
+        """Memory size of one image read, in bytes."""
+        return self.width * self.height * np.dtype(self.image_dtype).itemsize
+
+    @property
+    def default_selection(self) -> tuple[int, int]:
+        """First and last indices (included) of the default selection."""
+        if self.default_range == "center":
+            center = self.slice_count // 2
+            return center, center
+        return 0, self.slice_count - 1
+
+
+def get_slice_range(
+    info: ImageStackInfo, param: ImageStackImportParam | None
+) -> tuple[int, int]:
+    """Validate and return the range of images to read.
+
+    Args:
+        info: Description of the file.
+        param: Range of images, or None to read every image.
+
+    Returns:
+        First and last indices (included).
+
+    Raises:
+        ValueError: If the range is invalid.
+    """
+    count = info.slice_count
+    if param is None:
+        return 0, count - 1
+    first, last = param.first_slice, param.last_slice
+    if not (
+        isinstance(first, (int, np.integer))
+        and isinstance(last, (int, np.integer))
+        and 0 <= first <= last < count
+    ):
+        raise ValueError(
+            f"Invalid image selection [{first}, {last}] for "
+            f"{osp.basename(info.filename)}: indices must satisfy "
+            f"0 <= first <= last <= {count - 1}"
+        )
+    return int(first), int(last)
+
+
+def iter_slice_indices(
+    first: int, last: int, worker: CallbackWorkerProtocol | None
+) -> Iterator[int]:
+    """Iterate over a range of image indices, reporting progress to the worker.
+
+    Iteration stops, before the next index, when the worker is cancelled.
+
+    Args:
+        first: First index.
+        last: Last index (included).
+        worker: Callback worker object.
+
+    Yields:
+        Image indices.
+    """
+    count = last - first + 1
+    for position, index in enumerate(range(first, last + 1)):
+        if worker is not None and worker.was_canceled():
+            return
+        yield index
+        if worker is not None:
+            worker.set_progress((position + 1) / count)
+
+
+class ImageStackFormatBase(ImageFormatBase):
+    """Base image format object for files holding several images.
+
+    Reading takes an optional :class:`ImageStackImportParam`: without it, every
+    image is read. Subclasses describe the file without decoding its pixels
+    (:meth:`get_stack_info`) and read a range of images (:meth:`read_slices`).
+    Images of a stack get a ``stack`` metadata entry (``index``, ``count``,
+    ``axis``). Cancelling the worker returns no image.
+    """
+
+    #: True if :meth:`read_slices` never decodes the images out of the range
+    PARTIAL_READ: ClassVar[bool] = False
+
+    def validate_read_param(self, param: gds.DataSet | None) -> None:
+        """Accept only image stack import parameters."""
+        if param is not None and not isinstance(param, ImageStackImportParam):
+            raise TypeError(
+                f"{self.info.name} reading requires ImageStackImportParam, "
+                f"got {type(param).__name__}"
+            )
+
+    @abc.abstractmethod
+    def get_stack_info(self, filename: str) -> ImageStackInfo | None:
+        """Describe the images of a file, avoiding to decode their pixels.
+
+        Args:
+            filename: File name.
+
+        Returns:
+            Description of the file, or None if this format reads it as a single
+            image without any selection.
+        """
+
+    @abc.abstractmethod
+    def read_slices(
+        self,
+        filename: str,
+        info: ImageStackInfo,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None = None,
+    ) -> list[ImageObj]:
+        """Read a range of images of a file.
+
+        Args:
+            filename: File name.
+            info: Description of the file.
+            first: First index.
+            last: Last index (included).
+            worker: Callback worker object, which may stop the reading.
+
+        Returns:
+            Images ``first`` to ``last``, in this order.
+        """
+
+    @staticmethod
+    def finish_stack(
+        info: ImageStackInfo,
+        first: int,
+        images: list[ImageObj],
+        worker: CallbackWorkerProtocol | None,
+    ) -> list[ImageObj]:
+        """Return the images read, or none if the worker was cancelled.
+
+        Args:
+            info: Description of the file.
+            first: Index of the first image.
+            images: Images read.
+            worker: Callback worker object.
+
+        Returns:
+            Images with their ``stack`` metadata.
+        """
+        if worker is not None and worker.was_canceled():
+            return []
+        if info.is_stack:
+            for index, image in enumerate(images, start=first):
+                image.metadata[STACK_METADATA_KEY] = {
+                    "index": index,
+                    "count": info.slice_count,
+                    "axis": info.axis,
+                }
+        return images
 
     def read(
         self,
@@ -247,29 +482,188 @@ class MultipleImagesFormatBase(SingleImageFormatBase, abc.ABC):
         *,
         param: gds.DataSet | None = None,
     ) -> list[ImageObj]:
-        """Read list of image objects from file
+        """Read a range of images of a file, or all of them.
 
         Args:
-            filename: File name
-            worker: Callback worker object
-            param: Optional format-specific read parameters
+            filename: File name.
+            worker: Callback worker object.
+            param: Range of images (:class:`ImageStackImportParam`), or None to read
+             every image.
 
         Returns:
-            List of image objects
+            Images read, by increasing index, or an empty list if the worker was
+            cancelled.
+
+        Raises:
+            TypeError: If ``param`` is not an image stack import parameter set.
+            ValueError: If the file or the range is invalid.
         """
         self.validate_read_param(param)
+        info = self.get_stack_info(filename)
+        if info is None:
+            raise ValueError(f"{osp.basename(filename)} is not an image stack")
+        first, last = get_slice_range(info, param)
+        images = self.read_slices(filename, info, first, last, worker)
+        return self.finish_stack(info, first, images, worker)
+
+    def read_first(self, filename: str) -> ImageObj:
+        """Read only the first image of a file.
+
+        Args:
+            filename: File name.
+
+        Returns:
+            First image.
+        """
+        return self.read(filename, param=ImageStackImportParam.create(0))[0]
+
+
+class MultipleImagesFormatBase(ImageStackFormatBase, SingleImageFormatBase, abc.ABC):
+    """Base image format object for multiple images (e.g., SIF or SPE).
+
+    Works with a ``read_data`` function returning a NumPy array of 3 dimensions,
+    where the first dimension is the number of images: the file is read entirely,
+    then the selected images are kept. Subclasses may read a range of images
+    without decoding the others by overriding :meth:`get_stack_info` and
+    :meth:`read_slices`, and setting ``PARTIAL_READ``.
+    """
+
+    def create_stack_info(self, filename: str, data: np.ndarray) -> ImageStackInfo:
+        """Describe the images of an array returned by ``read_data``.
+
+        Args:
+            filename: File name.
+            data: Image data.
+
+        Returns:
+            Description of the file.
+        """
+        count = data.shape[0] if data.ndim == 3 else 1
+        dtype = str(data.dtype)
+        return ImageStackInfo(
+            filename=filename,
+            format_name=self.info.name,
+            width=int(data.shape[-1]),
+            height=int(data.shape[-2]),
+            slice_count=int(count),
+            data_dtype=dtype,
+            image_dtype=dtype,
+        )
+
+    def get_stack_info(self, filename: str) -> ImageStackInfo:
+        """Describe the images of a file (reads the whole file).
+
+        Args:
+            filename: File name.
+
+        Returns:
+            Description of the file.
+        """
+        return self.create_stack_info(filename, self.read_data(filename))
+
+    def slice_data(
+        self,
+        filename: str,
+        data: np.ndarray,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None,
+    ) -> list[ImageObj]:
+        """Create the images of a range of an array returned by ``read_data``.
+
+        Args:
+            filename: File name.
+            data: Image data.
+            first: First index.
+            last: Last index (included).
+            worker: Callback worker object.
+
+        Returns:
+            Images.
+        """
+        if data.ndim != 3:
+            obj = self.create_object(filename)
+            obj.data = data
+            return [obj]
+        images = []
+        for index in iter_slice_indices(first, last, worker):
+            obj = self.create_object(filename, index=index)
+            obj.data = data[index - first]
+            images.append(obj)
+        return images
+
+    def read_slices(
+        self,
+        filename: str,
+        info: ImageStackInfo,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None = None,
+    ) -> list[ImageObj]:
+        """Read a range of images of a file (reads the whole file).
+
+        Args:
+            filename: File name.
+            info: Description of the file.
+            first: First index.
+            last: Last index (included).
+            worker: Callback worker object.
+
+        Returns:
+            Images ``first`` to ``last``.
+        """
         data = self.read_data(filename)
-        if len(data.shape) == 3:
-            objlist = []
-            for idx in range(data.shape[0]):
-                obj = self.create_object(filename, index=idx)
-                obj.data = data[idx, ::]
-                objlist.append(obj)
-                if worker is not None:
-                    worker.set_progress((idx + 1) / data.shape[0])
-                    if worker.was_canceled():
-                        break
-            return objlist
-        obj = self.create_object(filename)
-        obj.data = data
-        return [obj]
+        if data.ndim == 3:
+            data = data[first : last + 1]
+        return self.slice_data(filename, data, first, last, worker)
+
+    def read(
+        self,
+        filename: str,
+        worker: CallbackWorkerProtocol | None = None,
+        *,
+        param: gds.DataSet | None = None,
+    ) -> list[ImageObj]:
+        """Read a range of images of a file, or all of them.
+
+        Args:
+            filename: File name.
+            worker: Callback worker object.
+            param: Range of images (:class:`ImageStackImportParam`), or None to read
+             every image.
+
+        Returns:
+            Images read, by increasing index, or an empty list if the worker was
+            cancelled.
+        """
+        if self.PARTIAL_READ:
+            return super().read(filename, worker, param=param)
+        self.validate_read_param(param)
+        # Read the file once: it describes the stack and holds every image.
+        data = self.read_data(filename)
+        info = self.create_stack_info(filename, data)
+        first, last = get_slice_range(info, param)
+        if data.ndim == 3:
+            data = data[first : last + 1]
+        images = self.slice_data(filename, data, first, last, worker)
+        return self.finish_stack(info, first, images, worker)
+
+
+def get_image_stack_info(filename: str) -> ImageStackInfo | None:
+    """Describe the images of a file without decoding them, when possible.
+
+    Args:
+        filename: File name.
+
+    Returns:
+        Description of the file, or None if its format never holds several images.
+
+    Raises:
+        NotImplementedError: If no format reads the file.
+        ImportError: If the format requires a missing optional package.
+        ValueError: If the file is invalid.
+    """
+    fmt = ImageIORegistry.get_format(filename, IOAction.LOAD)
+    if isinstance(fmt, ImageStackFormatBase):
+        return fmt.get_stack_info(filename)
+    return None
