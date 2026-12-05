@@ -61,7 +61,7 @@ NiftiImageImportParam.create(first_slice=1)
 try:
     get_nifti_image_info("volume.nii")
 except ImportError as exc:
-    assert "sigima[nifti]" in str(exc)
+    assert "sigima[neuroimaging]" in str(exc)
 else:
     raise AssertionError("ImportError not raised")
 """

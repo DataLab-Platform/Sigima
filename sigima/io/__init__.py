@@ -74,7 +74,7 @@ NIfTI image import
 ^^^^^^^^^^^^^^^^^^
 
 Single-file NIfTI-1 and NIfTI-2 images (``*.nii`` and ``*.nii.gz``) holding real
-scalar values are read when NiBabel is installed (``pip install sigima[nifti]``).
+scalar values are read when NiBabel is installed (``pip install sigima[neuroimaging]``).
 A 2D image (or a volume of a single slice) is read directly. For a 3D volume, a
 :py:class:`NiftiImageImportParam` instance selects the slices to read along the third
 axis of the file: bounds are included and indexed from zero, and one image is

@@ -4,7 +4,7 @@
 
 2D images are read directly. Slices of 3D volumes are read along the third axis of
 the file, as stored: they are not necessarily axial and their display is not an
-anatomical orientation. Reading requires NiBabel (``pip install sigima[nifti]``):
+anatomical orientation. Reading requires NiBabel (``pip install sigima[neuroimaging]``):
 without it, the format is not registered, while this module and its parameters stay
 importable and :func:`get_nifti_image_info` raises an explicit :class:`ImportError`.
 """
@@ -44,7 +44,7 @@ NIFTI_METADATA_KEY = "nifti"
 
 NIBABEL_REQUIRED = (
     "Reading NIfTI files requires NiBabel: install it with "
-    "'pip install sigima[nifti]' (or 'pip install nibabel')"
+    "'pip install sigima[neuroimaging]' (or 'pip install nibabel')"
 )
 
 #: Spatial units of NiBabel and their DataLab notation

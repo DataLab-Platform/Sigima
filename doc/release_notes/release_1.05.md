@@ -5,7 +5,7 @@
 ### Requirements ###
 
 * **Third-party**:
-  * NiBabel 5.3 or later is an optional dependency, installed with the new `nifti` extra (`pip install sigima[nifti]`): it is required to read NIfTI images.
+  * NiBabel 5.3 or later is an optional dependency, installed with the new `neuroimaging` extra (`pip install sigima[neuroimaging]`): it is required to read NIfTI images.
 
 ### ✨ New features since version 1.4.2 ###
 

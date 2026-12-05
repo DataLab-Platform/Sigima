@@ -69,8 +69,8 @@ msgstr "Certaines fonctionnalités de Sigima reposent sur des dépendances optio
 msgid "``opencv``: OpenCV (``opencv-python-headless``), required by the OpenCV blob detection (:func:`sigima.proc.image.blob_opencv`)."
 msgstr "``opencv`` : OpenCV (``opencv-python-headless``), nécessaire à la détection de blobs OpenCV (:func:`sigima.proc.image.blob_opencv`)."
 
-msgid "``nifti``: NiBabel, required to read NIfTI images (``*.nii`` and ``*.nii.gz``). Without it, the NIfTI format is not available."
-msgstr "``nifti`` : NiBabel, nécessaire à la lecture des images NIfTI (``*.nii`` et ``*.nii.gz``). Sans lui, le format NIfTI n'est pas disponible."
+msgid "``neuroimaging``: NiBabel, required to read NIfTI images (``*.nii`` and ``*.nii.gz``). Without it, the NIfTI format is not available."
+msgstr "``neuroimaging`` : NiBabel, nécessaire à la lecture des images NIfTI (``*.nii`` et ``*.nii.gz``). Sans lui, le format NIfTI n'est pas disponible."
 
 msgid "``plotly``: Plotly, for the browser-based Plotly backend of :mod:`sigima.viz`."
 msgstr "``plotly`` : Plotly, pour le backend Plotly de :mod:`sigima.viz`, qui s'affiche dans le navigateur."

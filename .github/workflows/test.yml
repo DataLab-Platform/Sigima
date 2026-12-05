@@ -69,7 +69,7 @@ jobs:
            python -c "import tomli; f=open('pyproject.toml','rb'); data=tomli.load(f); deps=[d for d in data['project']['dependencies'] if not any(p in d for p in ['guidata'])]; open('deps.txt','w').write('\n'.join(deps))"
            pip install -r deps.txt
            # Install Sigima and its test dependencies, keeping local guidata
-           pip install ".[test,opencv,nifti]"
+           pip install ".[test,opencv,neuroimaging]"
         elif [ "$DEPENDENCIES" = "release" ]; then
            pip uninstall -y guidata
            cd ..
@@ -83,10 +83,10 @@ jobs:
            python -c "import tomli; f=open('pyproject.toml','rb'); data=tomli.load(f); deps=[d for d in data['project']['dependencies'] if not any(p in d for p in ['guidata'])]; open('deps.txt','w').write('\n'.join(deps))"
            pip install -r deps.txt
              # Install Sigima and its test dependencies, keeping local guidata
-             pip install ".[test,opencv,nifti]"
+             pip install ".[test,opencv,neuroimaging]"
         else
              # Install Sigima and all dependencies needed by the test suite
-             pip install ".[test,opencv,nifti]"
+             pip install ".[test,opencv,neuroimaging]"
         fi
     - name: Lint with Ruff
       run: ruff check --output-format=github sigima
