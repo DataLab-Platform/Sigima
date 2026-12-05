@@ -101,25 +101,25 @@ file (``count``) and the kind of these images (``axis``: ``"slice"``, ``"page"``
 .. autofunction:: get_image_stack_info
 .. autoclass:: ImageStackInfo
     :members: axis_label, is_stack, slice_nbytes, default_selection
+
 NIfTI image import
 ^^^^^^^^^^^^^^^^^^
 
 Single-file NIfTI-1 and NIfTI-2 images (``*.nii`` and ``*.nii.gz``) holding real
 scalar values are read when NiBabel is installed (``pip install sigima[neuroimaging]``).
-A 2D image (or a volume of a single slice) is read directly. For a 3D volume, a
-:py:class:`NiftiImageImportParam` instance selects the slices to read along the third
-axis of the file: bounds are included and indexed from zero, and one image is
-returned per slice, by increasing index. :py:func:`get_nifti_image_info` returns
-the dimensions, data types and spatial unit of a file without reading its voxels,
-e.g. to ask for the slice range. Files with four dimensions or more, complex, RGB or
-RGBA images and separate ``.hdr``/``.img`` files are refused. Writing NIfTI files
-is not supported.
+A 2D image (or a volume of a single slice) is read directly. A 3D volume is a stack
+of slices along the third axis of the file (see the previous section): only
+the selected slices are read, and :py:func:`get_image_stack_info` reads the header only.
+Its ``default_selection`` suggests the central slice, and its ``details`` mention the
+scaling of the values. Files with four dimensions or more, complex, RGB or RGBA
+images and separate ``.hdr``/``.img`` files are refused. Writing NIfTI files is not
+supported.
 
 .. code-block:: python
 
-    from sigima.io import NiftiImageImportParam, read_images
+    from sigima.io import ImageStackImportParam, read_images
 
-    selection = NiftiImageImportParam.create(first_slice=12, last_slice=16)
+    selection = ImageStackImportParam.create(first_slice=12, last_slice=16)
     images = read_images("volume.nii.gz", param=selection)
     assert len(images) == 5
 
@@ -151,11 +151,6 @@ later processing (e.g. cropping or rotation).
 
     Importing a file is not a de-identification procedure: the file name, the source
     path stored in the metadata and the pixels themselves may hold personal data.
-
-.. autodataset:: sigima.io.NiftiImageImportParam
-.. autofunction:: get_nifti_image_info
-.. autoclass:: NiftiImageInfo
-    :members: width, height, slice_count, is_volume, slice_nbytes
 
 Format-aware image export
 ^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -352,14 +347,11 @@ from sigima.io.image import (
     ImageIORegistry,
     ImageStackImportParam,
     ImageStackInfo,
-    NiftiImageImportParam,
-    NiftiImageInfo,
     RawImageImportParam,
     encode_image_export_data,
     get_image_export_capabilities,
     get_image_export_writer_kwargs,
     get_image_stack_info,
-    get_nifti_image_info,
     get_supported_export_dtypes,
     prepare_image_export_preview,
     prepare_image_for_export,
@@ -381,8 +373,6 @@ __all__ = [
     "ImageIORegistry",
     "ImageStackImportParam",
     "ImageStackInfo",
-    "NiftiImageImportParam",
-    "NiftiImageInfo",
     "RawImageImportParam",
     "SignalIORegistry",
     "UnsupportedFormatOperationError",
@@ -391,7 +381,6 @@ __all__ = [
     "get_image_export_capabilities",
     "get_image_export_writer_kwargs",
     "get_image_stack_info",
-    "get_nifti_image_info",
     "get_supported_export_dtypes",
     "prepare_image_export_preview",
     "prepare_image_for_export",

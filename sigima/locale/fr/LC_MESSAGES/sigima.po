@@ -314,14 +314,26 @@ msgstr "Fichiers MAT"
 msgid "RAW image import"
 msgstr "Importation d'image RAW"
 
-msgid "NIfTI image import"
-msgstr "Importation d'image NIfTI"
+msgid "Image stack import"
+msgstr "Importation de pile d'images"
 
-msgid "First slice"
-msgstr "Première coupe"
+msgid "First image"
+msgstr "Première image"
 
-msgid "Last slice"
-msgstr "Dernière coupe"
+msgid "Last image"
+msgstr "Dernière image"
+
+msgid "slices"
+msgstr "coupes"
+
+msgid "pages"
+msgstr "pages"
+
+msgid "frames"
+msgstr "trames"
+
+msgid "Values are scaled by scl_slope and scl_inter."
+msgstr "Les valeurs sont mises à l'échelle par scl_slope et scl_inter."
 
 msgid "Image data type"
 msgstr "Type de données de l'image"

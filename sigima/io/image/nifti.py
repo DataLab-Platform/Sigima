@@ -4,9 +4,9 @@
 
 2D images are read directly. Slices of 3D volumes are read along the third axis of
 the file, as stored: they are not necessarily axial and their display is not an
-anatomical orientation. Reading requires NiBabel (``pip install sigima[neuroimaging]``):
-without it, the format is not registered, while this module and its parameters stay
-importable and :func:`get_nifti_image_info` raises an explicit :class:`ImportError`.
+anatomical orientation. They are selected with
+:class:`sigima.io.ImageStackImportParam`. Reading requires NiBabel
+(``pip install sigima[neuroimaging]``): without it, the format is not registered.
 """
 
 from __future__ import annotations
@@ -16,24 +16,22 @@ import dataclasses
 import os.path as osp
 from typing import TYPE_CHECKING, Any, Iterator
 
-import guidata.dataset as gds
 import numpy as np
 
 from sigima.config import _
 from sigima.io.base import FormatInfo, UnsupportedFormatOperationError
-from sigima.io.image.base import ImageFormatBase
+from sigima.io.image.base import (
+    ImageStackFormatBase,
+    ImageStackInfo,
+    iter_slice_indices,
+)
 from sigima.objects.image import ImageObj, create_image
 from sigima.worker import CallbackWorkerProtocol
 
 if TYPE_CHECKING:
     import nibabel as nib
 
-__all__ = [
-    "NiftiImageFormat",
-    "NiftiImageImportParam",
-    "NiftiImageInfo",
-    "get_nifti_image_info",
-]
+__all__ = ["NiftiImageFormat"]
 
 #: Tolerance on the normalized dot product of the two in-plane axes of the affine
 #: transform under which they are considered orthogonal
@@ -64,87 +62,6 @@ CONVERTED_DTYPES = {
 HEADER_SIZES = {348: 1, 540: 2}
 #: Number of bytes holding the header size and magic string of both versions
 HEADER_PREFIX_SIZE = 348
-
-
-class NiftiImageImportParam(gds.DataSet, title=_("NIfTI image import")):
-    """Slice range of a NIfTI volume to import.
-
-    Bounds are included and indexed from zero along the third axis of the file.
-    A single slice is a range whose bounds are equal.
-    """
-
-    first_slice = gds.IntItem(_("First slice"), default=0, min=0)
-    last_slice = gds.IntItem(_("Last slice"), default=0, min=0)
-
-    @staticmethod
-    def create(
-        first_slice: int = 0, last_slice: int | None = None, **kwargs
-    ) -> NiftiImageImportParam:
-        """Create NIfTI image import parameters.
-
-        Args:
-            first_slice: Index of the first slice to import.
-            last_slice: Index of the last slice to import (included). Defaults to
-             ``first_slice`` (single slice).
-
-        Returns:
-            NIfTI image import parameters.
-        """
-        if kwargs:
-            names = ", ".join(sorted(kwargs))
-            raise TypeError(f"Unexpected NIfTI image parameters: {names}")
-        param = NiftiImageImportParam()
-        param.first_slice = first_slice
-        param.last_slice = first_slice if last_slice is None else last_slice
-        return param
-
-
-@dataclasses.dataclass(frozen=True)
-class NiftiImageInfo:
-    """Header information of a NIfTI file, returned by :func:`get_nifti_image_info`.
-
-    Attributes:
-        filename: File name.
-        version: NIfTI format version (1 or 2).
-        shape: Dimensions of the file, ``(nx, ny)`` or ``(nx, ny, nz)``.
-        data_dtype: Data type stored in the file.
-        scaled: True if the values are scaled (``scl_slope``, ``scl_inter``).
-        image_dtype: Data type of the imported images.
-        spatial_unit: Spatial unit declared by the file, empty if unknown.
-    """
-
-    filename: str
-    version: int
-    shape: tuple[int, ...]
-    data_dtype: str
-    scaled: bool
-    image_dtype: str
-    spatial_unit: str
-
-    @property
-    def width(self) -> int:
-        """Number of columns of the imported images (``nx``)."""
-        return self.shape[0]
-
-    @property
-    def height(self) -> int:
-        """Number of rows of the imported images (``ny``)."""
-        return self.shape[1]
-
-    @property
-    def slice_count(self) -> int:
-        """Number of slices along the third axis (1 for a 2D image)."""
-        return self.shape[2] if len(self.shape) == 3 else 1
-
-    @property
-    def is_volume(self) -> bool:
-        """True if a slice selection is required to read the file."""
-        return self.slice_count > 1
-
-    @property
-    def slice_nbytes(self) -> int:
-        """Memory size of one imported slice, in bytes."""
-        return self.width * self.height * np.dtype(self.image_dtype).itemsize
 
 
 @dataclasses.dataclass(frozen=True)
@@ -360,39 +277,6 @@ def get_scaled_dtype(img: nib.Nifti1Image) -> tuple[bool, np.dtype]:
     return True, sample.dtype
 
 
-def get_nifti_image_info(filename: str) -> NiftiImageInfo:
-    """Return the information needed to select the slices of a NIfTI file.
-
-    The header is read without materializing any voxel. Opening a compressed file
-    nevertheless decompresses its beginning.
-
-    Args:
-        filename: File name (``*.nii`` or ``*.nii.gz``).
-
-    Returns:
-        Header information.
-
-    Raises:
-        ImportError: If NiBabel is not installed.
-        ValueError: If the file is invalid or holds unsupported data.
-    """
-    with open_nifti(filename) as (version, img):
-        shape = tuple(int(size) for size in img.shape)
-        check_shape(filename, shape)
-        data_dtype = img.header.get_data_dtype()
-        check_dtype(filename, data_dtype)
-        scaled, scaled_dtype = get_scaled_dtype(img)
-        return NiftiImageInfo(
-            filename=filename,
-            version=version,
-            shape=shape,
-            data_dtype=str(data_dtype.newbyteorder("=")),
-            scaled=scaled,
-            image_dtype=str(get_image_dtype(scaled_dtype)),
-            spatial_unit=get_spatial_unit(img.header),
-        )
-
-
 def is_valid_affine(affine: np.ndarray) -> bool:
     """Return True if an affine transform is finite and not degenerate.
 
@@ -495,7 +379,7 @@ def create_metadata(
     return metadata
 
 
-class NiftiImageFormat(ImageFormatBase):
+class NiftiImageFormat(ImageStackFormatBase):
     """Object representing a single-file NIfTI-1 or NIfTI-2 image file."""
 
     FORMAT_INFO = FormatInfo(
@@ -505,91 +389,78 @@ class NiftiImageFormat(ImageFormatBase):
         writeable=False,
         requires=["nibabel"],
     )
+    PARTIAL_READ = True
 
-    @staticmethod
-    def get_slice_range(
-        filename: str, shape: tuple[int, ...], param: NiftiImageImportParam | None
-    ) -> tuple[int, int]:
-        """Validate and return the slice range to read.
+    def get_stack_info(self, filename: str) -> ImageStackInfo:
+        """Describe the slices of a NIfTI file, without reading its voxels.
 
-        Args:
-            filename: File name.
-            shape: Dimensions of the file.
-            param: Slice selection.
-
-        Returns:
-            First and last slice indices (included).
-
-        Raises:
-            ValueError: If the selection is missing or invalid.
-        """
-        name = osp.basename(filename)
-        count = shape[2] if len(shape) == 3 else 1
-        if param is None:
-            if count > 1:
-                raise ValueError(
-                    f"NIfTI file {name} is a volume of {count} slices: a slice "
-                    "selection (NiftiImageImportParam) is required"
-                )
-            return 0, 0
-        first, last = param.first_slice, param.last_slice
-        if not (
-            isinstance(first, (int, np.integer))
-            and isinstance(last, (int, np.integer))
-            and 0 <= first <= last < count
-        ):
-            raise ValueError(
-                f"Invalid slice selection [{first}, {last}] for NIfTI file {name}: "
-                f"indices must satisfy 0 <= first <= last <= {count - 1}"
-            )
-        return int(first), int(last)
-
-    def read(
-        self,
-        filename: str,
-        worker: CallbackWorkerProtocol | None = None,
-        *,
-        param: gds.DataSet | None = None,
-    ) -> list[ImageObj]:
-        """Read a 2D NIfTI image, or the selected slices of a 3D volume.
-
-        Slice ``k`` of the file gives an image whose ``data[j, i]`` is the voxel
-        ``(i, j, k)``. Returns an empty list if the worker is cancelled.
+        Opening a compressed file nevertheless decompresses its beginning.
 
         Args:
-            filename: File name.
-            worker: Callback worker object.
-            param: Slice selection, required for a 3D volume.
+            filename: File name (``*.nii`` or ``*.nii.gz``).
 
         Returns:
-            One image per selected slice, by increasing index.
+            Description of the file: a 2D image is a single slice.
 
         Raises:
-            TypeError: If ``param`` is not a NIfTI image import parameter set.
-            ValueError: If the file, its dimensions, its data or the selection are
-             invalid.
+            ImportError: If NiBabel is not installed.
+            ValueError: If the file is invalid or holds unsupported data.
         """
-        if param is not None and not isinstance(param, NiftiImageImportParam):
-            raise TypeError(
-                "NIfTI image reading requires NiftiImageImportParam, "
-                f"got {type(param).__name__}"
-            )
-
-        def canceled() -> bool:
-            return worker is not None and worker.was_canceled()
-
-        name = osp.basename(filename)
         with open_nifti(filename) as (version, img):
             shape = tuple(int(size) for size in img.shape)
             check_shape(filename, shape)
-            first, last = self.get_slice_range(filename, shape, param)
-            check_dtype(filename, img.header.get_data_dtype())
+            data_dtype = img.header.get_data_dtype()
+            check_dtype(filename, data_dtype)
+            scaled, scaled_dtype = get_scaled_dtype(img)
+            details = ""
+            if scaled:
+                details = _("Values are scaled by scl_slope and scl_inter.")
+            return ImageStackInfo(
+                filename=filename,
+                format_name=f"NIfTI-{version}",
+                width=shape[0],
+                height=shape[1],
+                slice_count=shape[2] if len(shape) == 3 else 1,
+                data_dtype=str(data_dtype.newbyteorder("=")),
+                image_dtype=str(get_image_dtype(scaled_dtype)),
+                axis="slice",
+                default_range="center",
+                spatial_unit=get_spatial_unit(img.header),
+                details=details,
+            )
+
+    def read_slices(
+        self,
+        filename: str,
+        info: ImageStackInfo,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None = None,
+    ) -> list[ImageObj]:
+        """Read a range of slices of a NIfTI file, without reading the others.
+
+        Slice ``k`` of the file gives an image whose ``data[j, i]`` is the voxel
+        ``(i, j, k)``.
+
+        Args:
+            filename: File name.
+            info: Description of the file.
+            first: First index.
+            last: Last index (included).
+            worker: Callback worker object.
+
+        Returns:
+            Slices ``first`` to ``last``.
+
+        Raises:
+            ValueError: If a slice cannot be read or converted.
+        """
+        name = osp.basename(filename)
+        with open_nifti(filename) as (version, img):
+            shape = tuple(int(size) for size in img.shape)
             calibration = compute_calibration(img)
-            is_volume = len(shape) == 3 and shape[2] > 1
             images: list[ImageObj] = []
-            for index in range(first, last + 1):
-                if canceled():
-                    return []
+            for index in iter_slice_indices(first, last, worker):
                 try:
                     data = (
                         img.dataobj[:, :, index]
@@ -600,7 +471,7 @@ class NiftiImageFormat(ImageFormatBase):
                     raise ValueError(
                         f"Cannot read slice {index} of NIfTI file {name}: {exc}"
                     ) from exc
-                title = f"{name} [k={index}]" if is_volume else name
+                title = f"{name} [k={index}]" if info.is_stack else name
                 metadata = {
                     "source": filename,
                     NIFTI_METADATA_KEY: create_metadata(
@@ -616,10 +487,6 @@ class NiftiImageFormat(ImageFormatBase):
                 )
                 image.set_uniform_coords(calibration.dx, calibration.dy)
                 images.append(image)
-                if worker is not None:
-                    worker.set_progress((index - first + 1) / (last - first + 1))
-            if canceled():
-                return []
         return images
 
     def write(self, filename: str, obj: ImageObj) -> None:

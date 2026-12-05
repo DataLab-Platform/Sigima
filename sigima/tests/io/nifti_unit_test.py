@@ -15,9 +15,9 @@ from guidata.config import ValidationMode, temporary_validation_mode
 
 from sigima.io import (
     ImageIORegistry,
-    NiftiImageImportParam,
+    ImageStackImportParam,
     RawImageImportParam,
-    get_nifti_image_info,
+    get_image_stack_info,
     read_image,
     read_images,
 )
@@ -156,25 +156,16 @@ def test_longest_suffix_wins_over_registration_order(monkeypatch) -> None:
 def test_nifti_image_info(tmp_path) -> None:
     """Header information is read without voxel data."""
     filename = save_nifti(str(tmp_path / "volume.nii.gz"), encoded_volume())
-    info = get_nifti_image_info(filename)
-    assert info.version == 1
-    assert info.shape == (4, 3, 5)
+    info = get_image_stack_info(filename)
+    assert info.format_name == "NIfTI-1"
     assert (info.width, info.height, info.slice_count) == (4, 3, 5)
-    assert info.is_volume
+    assert info.is_stack
+    assert info.axis == "slice"
+    assert info.default_selection == (2, 2)
     assert info.data_dtype == info.image_dtype == "int16"
-    assert not info.scaled
+    assert not info.details
     assert info.spatial_unit == "mm"
     assert info.slice_nbytes == 4 * 3 * 2
-
-
-def test_nifti_import_param_create() -> None:
-    """Parameters default to a single slice and reject unknown arguments."""
-    param = NiftiImageImportParam.create(first_slice=3)
-    assert (param.first_slice, param.last_slice) == (3, 3)
-    param = NiftiImageImportParam.create(first_slice=1, last_slice=4)
-    assert (param.first_slice, param.last_slice) == (1, 4)
-    with pytest.raises(TypeError, match="width"):
-        NiftiImageImportParam.create(width=3)
 
 
 # Pixels -----------------------------------------------------------------------
@@ -191,7 +182,7 @@ def test_read_slice_range(tmp_path, version, extension, endianness) -> None:
         version=version,
         endianness=endianness,
     )
-    param = NiftiImageImportParam.create(first_slice=1, last_slice=3)
+    param = ImageStackImportParam.create(first_slice=1, last_slice=3)
     images = read_images(filename, param=param)
     assert [image.title for image in images] == [
         f"volume{extension} [k={k}]" for k in (1, 2, 3)
@@ -206,7 +197,9 @@ def test_read_slice_range(tmp_path, version, extension, endianness) -> None:
         assert metadata["shape"] == [4, 3, 5]
         assert image.metadata["source"] == filename
         json.dumps(metadata)
+        assert image.metadata["stack"] == {"index": k, "count": 5, "axis": "slice"}
     assert read_image(filename, param=param).title == images[0].title
+    assert read_image(filename).title == f"volume{extension} [k=0]"
 
 
 def test_read_2d_image_and_single_slice_volume(tmp_path) -> None:
@@ -219,17 +212,18 @@ def test_read_2d_image_and_single_slice_volume(tmp_path) -> None:
     filename = save_nifti(str(tmp_path / "slice.nii"), encoded_volume((4, 3, 1)))
     (image,) = read_images(filename)
     assert image.title == "slice.nii"
-    assert not get_nifti_image_info(filename).is_volume
+    assert "stack" not in image.metadata
+    assert not get_image_stack_info(filename).is_stack
 
 
 def test_read_scaled_values(tmp_path) -> None:
     """scl_slope and scl_inter are applied, giving floating-point values."""
     filename = save_nifti(str(tmp_path / "scaled.nii"), encoded_volume())
     patch_header(filename, scl_slope=0.5, scl_inter=10.0)
-    info = get_nifti_image_info(filename)
-    assert info.scaled
+    info = get_image_stack_info(filename)
+    assert "scl_slope" in info.details
     assert (info.data_dtype, info.image_dtype) == ("int16", "float64")
-    (image,) = read_images(filename, param=NiftiImageImportParam.create(2))
+    (image,) = read_images(filename, param=ImageStackImportParam.create(2))
     assert image.data.dtype == np.dtype(np.float64)
     expected = 0.5 * encoded_volume()[:, :, 2].T.astype(float) + 10.0
     np.testing.assert_array_equal(image.data, expected)
@@ -250,8 +244,8 @@ def test_exact_dtype_conversions(tmp_path, dtype, image_dtype) -> None:
     """Unsupported data types are converted when no value changes."""
     data = encoded_volume((2, 3, 2)).astype(dtype)
     filename = save_nifti(str(tmp_path / "typed.nii"), data)
-    assert get_nifti_image_info(filename).image_dtype == np.dtype(image_dtype).name
-    (image,) = read_images(filename, param=NiftiImageImportParam.create(1))
+    assert get_image_stack_info(filename).image_dtype == np.dtype(image_dtype).name
+    (image,) = read_images(filename, param=ImageStackImportParam.create(1))
     assert image.data.dtype == np.dtype(image_dtype)
     check_encoded_slice(image, 1, shape=(2, 3))
 
@@ -278,7 +272,7 @@ def test_complex_and_rgb_images_are_refused(tmp_path) -> None:
     data = encoded_volume((2, 3, 1))[:, :, 0].astype(np.complex64)
     filename = save_nifti(str(tmp_path / "complex.nii"), data)
     with pytest.raises(ValueError, match="real scalar"):
-        get_nifti_image_info(filename)
+        get_image_stack_info(filename)
     with pytest.raises(ValueError, match="real scalar"):
         read_images(filename)
     rgb = np.zeros((2, 3), dtype=[("R", "u1"), ("G", "u1"), ("B", "u1")])
@@ -292,7 +286,7 @@ def test_complex_and_rgb_images_are_refused(tmp_path) -> None:
 
 def read_calibrated_slice(filename: str) -> ImageObj:
     """Read the first slice of a file."""
-    return read_images(filename, param=NiftiImageImportParam.create(0))[0]
+    return read_images(filename, param=ImageStackImportParam.create(0))[0]
 
 
 def rotation_z(angle: float) -> np.ndarray:
@@ -376,19 +370,21 @@ def test_pixel_calibration(tmp_path, sform, units, reason) -> None:
 # Errors -----------------------------------------------------------------------
 
 
-def test_volume_requires_valid_selection(tmp_path) -> None:
-    """A volume requires a selection within its slices."""
+def test_volume_selection(tmp_path) -> None:
+    """Every slice is read without selection, which must be within the slices."""
     filename = save_nifti(str(tmp_path / "volume.nii"), encoded_volume())
-    with pytest.raises(ValueError, match="slice selection"):
-        read_images(filename)
+    images = read_images(filename)
+    for k, image in enumerate(images):
+        check_encoded_slice(image, k)
+    assert len(images) == 5
     for first, last in ((0, 5), (3, 2), (-1, 1)):
-        param = NiftiImageImportParam.create(first_slice=0)
+        param = ImageStackImportParam.create(first_slice=0)
         with temporary_validation_mode(ValidationMode.DISABLED):
             param.first_slice, param.last_slice = first, last
-        with pytest.raises(ValueError, match="Invalid slice selection"):
+        with pytest.raises(ValueError, match="Invalid image selection"):
             read_images(filename, param=param)
     raw_param = RawImageImportParam.create(width=4, height=3)
-    with pytest.raises(TypeError, match="NiftiImageImportParam"):
+    with pytest.raises(TypeError, match="ImageStackImportParam"):
         read_images(filename, param=raw_param)
 
 
@@ -397,9 +393,9 @@ def test_unsupported_dimensions_are_refused(tmp_path) -> None:
     data = np.zeros((2, 3, 4, 2), dtype=np.int16)
     filename = save_nifti(str(tmp_path / "time.nii"), data)
     with pytest.raises(ValueError, match="4 dimensions"):
-        get_nifti_image_info(filename)
+        get_image_stack_info(filename)
     with pytest.raises(ValueError, match="4 dimensions"):
-        read_images(filename, param=NiftiImageImportParam.create(0))
+        read_images(filename, param=ImageStackImportParam.create(0))
 
 
 def test_invalid_files_are_refused(tmp_path) -> None:
@@ -408,7 +404,7 @@ def test_invalid_files_are_refused(tmp_path) -> None:
     with open(filename, "wb") as file:
         file.write(os.urandom(16) + bytes(400))
     with pytest.raises(ValueError, match="Invalid NIfTI file garbage.nii"):
-        get_nifti_image_info(filename)
+        get_image_stack_info(filename)
     filename = str(tmp_path / "garbage.nii.gz")
     with open(filename, "wb") as file:
         file.write(b"not a gzip stream" * 30)
@@ -420,14 +416,14 @@ def test_invalid_files_are_refused(tmp_path) -> None:
     filename = save_nifti(str(tmp_path / "pair.nii"), encoded_volume())
     patch_header(filename, magic=b"ni1")
     with pytest.raises(ValueError, match="single-file"):
-        get_nifti_image_info(filename)
+        get_image_stack_info(filename)
     patch_header(filename, magic=b"xyz")
     with pytest.raises(ValueError, match="magic"):
-        read_images(filename, param=NiftiImageImportParam.create(0))
+        read_images(filename, param=ImageStackImportParam.create(0))
     filename = save_nifti(str(tmp_path / "pair2.nii"), encoded_volume(), version=2)
     patch_header(filename, magic=b"ni2")
     with pytest.raises(ValueError, match="single-file"):
-        get_nifti_image_info(filename)
+        get_image_stack_info(filename)
 
     for name in ("truncated.nii", "truncated.nii.gz"):
         filename = save_nifti(str(tmp_path / name), encoded_volume((40, 30, 5)))
@@ -439,9 +435,9 @@ def test_invalid_files_are_refused(tmp_path) -> None:
             content = content[:3000]
         with open(filename, "wb") as file:
             file.write(content)
-        assert get_nifti_image_info(filename).slice_count == 5
+        assert get_image_stack_info(filename).slice_count == 5
         with pytest.raises(ValueError, match="Cannot read slice 4"):
-            read_images(filename, param=NiftiImageImportParam.create(4))
+            read_images(filename, param=ImageStackImportParam.create(4))
 
 
 # Reading behavior -------------------------------------------------------------
@@ -450,7 +446,7 @@ def test_invalid_files_are_refused(tmp_path) -> None:
 def test_cancellation_returns_no_image(tmp_path) -> None:
     """A canceled reading returns no partial result."""
     filename = save_nifti(str(tmp_path / "volume.nii.gz"), encoded_volume())
-    param = NiftiImageImportParam.create(first_slice=0, last_slice=4)
+    param = ImageStackImportParam.create(first_slice=0, last_slice=4)
     fmt = ImageIORegistry.get_format(filename, IOAction.LOAD)
     assert fmt.read(filename, RecordingWorker(canceled=True), param=param) == []
     worker = RecordingWorker(cancel_after=2)
@@ -465,10 +461,10 @@ def test_cancellation_returns_no_image(tmp_path) -> None:
 def test_file_is_released_after_reading(tmp_path, extension) -> None:
     """The file can be deleted after reading or a failed reading."""
     filename = save_nifti(str(tmp_path / f"volume{extension}"), encoded_volume())
-    read_images(filename, param=NiftiImageImportParam.create(2))
-    get_nifti_image_info(filename)
+    read_images(filename, param=ImageStackImportParam.create(2))
+    get_image_stack_info(filename)
     with pytest.raises(ValueError):
-        read_images(filename)
+        read_images(filename, param=ImageStackImportParam.create(9))
     os.remove(filename)
     assert not osp.exists(filename)
 
@@ -488,9 +484,9 @@ def test_only_selected_slices_are_read(tmp_path, monkeypatch) -> None:
 
     monkeypatch.setattr(ArrayProxy, "__getitem__", recording_getitem)
     monkeypatch.setattr(ArrayProxy, "__array__", forbidden_array)
-    get_nifti_image_info(filename)
+    get_image_stack_info(filename)
     assert not keys
-    param = NiftiImageImportParam.create(first_slice=1, last_slice=2)
+    param = ImageStackImportParam.create(first_slice=1, last_slice=2)
     images = read_images(filename, param=param)
     assert len(images) == 2
     assert keys == [(slice(None), slice(None), 1), (slice(None), slice(None), 2)]
