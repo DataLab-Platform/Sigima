@@ -4,7 +4,8 @@
 
 ### Requirements ###
 
-* Requirements are unchanged since version 1.4.1.
+* **Third-party**:
+  * opencv-python-headless ≥ 4.10.0.84 is required by the `opencv` extra: earlier OpenCV wheels fail to import with NumPy 2 (fixes [Issue #156](https://github.com/DataLab-Platform/Sigima/issues/156)).
 
 ### 🛠️ Bug Fixes since version 1.4.1 ###
 

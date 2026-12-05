@@ -140,7 +140,7 @@ Optional modules for building the documentation:
       - 
       - Python plotting package
     * - opencv-python-headless
-      - >= 4.8.1.78
+      - >= 4.10.0.84
       - Wrapper package for OpenCV python bindings.
 
 Optional modules for running test suite:
