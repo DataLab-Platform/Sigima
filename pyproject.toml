@@ -36,6 +36,7 @@ dependencies = [
     "NumPy >= 1.22, < 2.6",
     "SciPy >= 1.10.1, < 1.19",
     "scikit-image >= 0.19.2, < 0.27",
+    "tifffile >= 2023.12.9",
     # Excluded on Emscripten: no imagecodecs wheel for Pyodide 0.26 (DataLab-Web),
     # nor emscripten-forge package; tifffile then reads uncompressed TIFF only
     "imagecodecs >= 2024.12.30; sys_platform != 'emscripten'",

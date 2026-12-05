@@ -138,6 +138,9 @@ def read_images(
 def read_image(filename: str, *, param: gds.DataSet | None = None) -> ImageObj:
     """Read an image from a file.
 
+    For files holding multiple images, such as TIFF stacks, only the first
+    image is returned. Use :py:func:`read_images` to get all images.
+
     Args:
         filename: File name.
         param: Optional format-specific read parameters. Formats without

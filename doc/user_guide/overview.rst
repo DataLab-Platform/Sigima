@@ -331,6 +331,11 @@ Specialized Features
 
     Each format preserves relevant metadata when available, such as DICOM medical imaging headers or acquisition parameters from scientific instruments. Scientific and specialized formats are read-only.
 
+    For a single series of matching 2D grayscale TIFF pages,
+    :py:func:`sigima.io.read_images` returns one image per page in file order,
+    with the original pixel values. TIFF pyramids, multiple series and other
+    unsupported stack layouts are rejected instead of returning partial data.
+
 **ROI Operations**
     Define rectangular, circular, or polygonal regions of interest for localized analysis or processing.
 
