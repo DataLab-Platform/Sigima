@@ -145,14 +145,13 @@ def _get_tiff_pages(tiff: tifffile.TiffFile, filename: str) -> list[tifffile.Tif
         pages.append(page)
 
     first = pages[0]
+    grayscale_page = first.axes == "YX" and first.samplesperpixel == 1
+    sampled_page = first.axes in ("YXS", "SYX") and first.samplesperpixel in (2, 3, 4)
     if (
         page_count == 1
         and series.axes == first.axes
         and series.shape == first.shape
-        and (
-            (first.axes == "YX" and first.samplesperpixel == 1)
-            or (first.axes in ("YXS", "SYX") and first.samplesperpixel in (2, 3, 4))
-        )
+        and (grayscale_page or sampled_page)
     ):
         return pages
     if (
