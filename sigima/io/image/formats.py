@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 import scipy.io as sio
 import skimage.io
+import tifffile
 from guidata.io import HDF5Reader, HDF5Writer
 
 from sigima._metadata import __version__
@@ -103,6 +104,87 @@ class HDF5ImageFormat(ImageFormatBase):
         writer.close()
 
 
+def _grayscale_from_samples(data: np.ndarray) -> np.ndarray:
+    """Convert channels-last data without normalizing its value range."""
+    if data.shape[-1] == 2:
+        return data[..., 0]  # Grayscale + alpha
+    rgb = data[..., :3]
+    gray = rgb.mean(axis=-1)
+    if np.issubdtype(rgb.dtype, np.integer):
+        gray = np.round(gray)
+    return gray.astype(rgb.dtype)
+
+
+def _get_tiff_pages(tiff: tifffile.TiffFile, filename: str) -> list[tifffile.TiffPage]:
+    """Validate the layout before decoding any TIFF pixels."""
+    layout = f"Unsupported TIFF layout in {filename!r}"
+    if len(tiff.series) != 1:
+        raise ValueError(f"{layout}: expected exactly one image series")
+    series = tiff.series[0]
+    if tiff.is_ome and series.kind != "ome":
+        raise ValueError(f"{layout}: OME series is unreadable or spans multiple files")
+    if len(series.levels) != 1:
+        raise ValueError(f"{layout}: pyramids are not supported")
+
+    page_count = len(tiff.pages)
+    if not page_count or len(series.pages) != page_count:
+        raise ValueError(f"{layout}: series does not match the file's pages")
+    pages = []
+    for frame, entry in zip(tiff.pages, series.pages):
+        if (
+            frame.is_virtual
+            or entry is None
+            or entry.parent is not tiff
+            or entry.offset != frame.offset
+        ):
+            raise ValueError(f"{layout}: series does not match the file's page order")
+        # A TiffFrame inherits tags from its keyframe; inspect the actual page.
+        page = frame.aspage() if isinstance(frame, tifffile.TiffFrame) else frame
+        if page.subifds:
+            raise ValueError(f"{layout}: pages with sub-IFDs are not supported")
+        pages.append(page)
+
+    first = pages[0]
+    if (
+        page_count == 1
+        and series.axes == first.axes
+        and series.shape == first.shape
+        and (
+            (first.axes == "YX" and first.samplesperpixel == 1)
+            or (first.axes in ("YXS", "SYX") and first.samplesperpixel in (2, 3, 4))
+        )
+    ):
+        return pages
+    if (
+        len(series.axes) != 3
+        or series.axes[0] in "XYS"
+        or series.axes[1:] != "YX"
+        or series.shape != (page_count, *first.shape)
+    ):
+        raise ValueError(f"{layout}: expected a 2D image or one axis of 2D pages")
+    if first.photometric not in (
+        tifffile.PHOTOMETRIC.MINISBLACK,
+        tifffile.PHOTOMETRIC.MINISWHITE,
+    ) or any(
+        page.axes != "YX"
+        or page.samplesperpixel != 1
+        or page.shape != first.shape
+        or page.dtype != first.dtype
+        or page.photometric != first.photometric
+        for page in pages
+    ):
+        raise ValueError(f"{layout}: stack pages must be homogeneous grayscale images")
+    return pages
+
+
+def _decode_tiff_page(page: tifffile.TiffPage) -> np.ndarray:
+    """Decode a validated TIFF page with an explicit sample axis, if present."""
+    data = page.asarray()
+    if page.axes == "SYX":
+        data = np.moveaxis(data, 0, -1)
+    return _grayscale_from_samples(data) if data.ndim == 3 else data
+
+
 class ClassicsImageFormat(SingleImageFormatBase):
     """Object representing classic image file types"""
 
@@ -112,6 +194,32 @@ class ClassicsImageFormat(SingleImageFormatBase):
         readable=True,
         writeable=True,
     )
+
+    def read(
+        self,
+        filename: str,
+        worker: CallbackWorkerProtocol | None = None,
+        *,
+        param: gds.DataSet | None = None,
+    ) -> list[ImageObj]:
+        """Read one image or all pages of a grayscale TIFF stack."""
+        if osp.splitext(filename)[1].lower() not in (".tif", ".tiff"):
+            return super().read(filename, worker, param=param)
+        self.validate_read_param(param)
+        images: list[ImageObj] = []
+        # Do not follow references to other TIFF files in OME metadata.
+        with tifffile.TiffFile(filename, _multifile=False) as tiff:
+            pages = _get_tiff_pages(tiff, filename)
+            for index, page in enumerate(pages):
+                if worker is not None and worker.was_canceled():
+                    break
+                image = self._create_image_from_data(
+                    filename, _decode_tiff_page(page), index if len(pages) > 1 else None
+                )
+                images.append(image)
+                if worker is not None:
+                    worker.set_progress((index + 1) / len(pages))
+        return images
 
     @staticmethod
     def read_data(filename: str) -> np.ndarray:
@@ -123,29 +231,16 @@ class ClassicsImageFormat(SingleImageFormatBase):
         Returns:
             Image array data
         """
+        if osp.splitext(filename)[1].lower() in (".tif", ".tiff"):
+            with tifffile.TiffFile(filename, _multifile=False) as tiff:
+                pages = _get_tiff_pages(tiff, filename)
+                if len(pages) != 1:
+                    raise ValueError(
+                        f"{filename!r} contains a TIFF stack; use read_images"
+                    )
+                return _decode_tiff_page(pages[0])
         data = skimage.io.imread(filename)
-        if data.ndim == 3:
-            # Color image (e.g. RGB/RGBA JPEG or PNG): convert to grayscale while
-            # *preserving the original value range*. This is intentionally not
-            # done with skimage's ``as_gray=True`` option, which returns a float
-            # image normalized to [0, 1] (via ``rgb2gray``): that scaling made
-            # the imported values unusable for quantitative analysis (all values
-            # <= 1). The conversion below mirrors ImageJ's default behavior: an
-            # unweighted mean of the color channels, kept in the source integer
-            # range (0-255 for 8-bit, 0-65535 for 16-bit, etc.).
-            nchannels = data.shape[2]
-            if nchannels == 2:
-                # Grayscale + alpha: keep the grayscale channel only
-                data = data[:, :, 0]
-            else:
-                # RGB or RGBA: drop the alpha channel (if any) and average R, G, B
-                rgb = data[:, :, :3]
-                src_dtype = rgb.dtype
-                gray = rgb.mean(axis=2)
-                if np.issubdtype(src_dtype, np.integer):
-                    gray = np.round(gray)
-                data = gray.astype(src_dtype)
-        return data
+        return _grayscale_from_samples(data) if data.ndim == 3 else data
 
     @staticmethod
     def write_data(filename: str, data: np.ndarray) -> None:

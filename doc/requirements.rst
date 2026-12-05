@@ -22,6 +22,9 @@ The `sigima` package requires the following Python modules:
     * - scikit-image
       - >= 0.19.2, < 0.27
       - Image processing in Python
+    * - tifffile
+      - >= 2023.12.9
+      - Read and write TIFF files
     * - imagecodecs
       - >= 2024.12.30 (sys_platform != 'emscripten')
       - Image transformation, compression, and decompression codecs
