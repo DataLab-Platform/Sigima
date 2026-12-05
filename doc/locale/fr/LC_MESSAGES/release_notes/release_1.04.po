@@ -21,8 +21,8 @@ msgstr "Sigima Version 1.4.2"
 msgid "Requirements"
 msgstr "Prérequis"
 
-msgid "Requirements are unchanged since version 1.4.1."
-msgstr "Les prérequis sont inchangés depuis la version 1.4.1."
+msgid "opencv-python-headless ≥ 4.10.0.84 is required by the `opencv` extra: earlier OpenCV wheels fail to import with NumPy 2 (fixes [Issue #156](https://github.com/DataLab-Platform/Sigima/issues/156))."
+msgstr "opencv-python-headless ≥ 4.10.0.84 est requis par l'extra `opencv` : les anciennes wheels OpenCV ne peuvent pas être importées avec NumPy 2 (corrige [l'issue #156](https://github.com/DataLab-Platform/Sigima/issues/156))."
 
 msgid "🛠️ Bug Fixes since version 1.4.1"
 msgstr "🛠️ Corrections de bugs depuis la version 1.4.1"

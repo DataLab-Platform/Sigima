@@ -56,7 +56,7 @@ Homepage = "https://github.com/DataLab-Platform/Sigima"
 Documentation = "https://sigima.readthedocs.io/"
 
 [project.optional-dependencies]
-opencv = ["opencv-python-headless >= 4.8.1.78"]
+opencv = ["opencv-python-headless >= 4.10.0.84"]
 dev = ["build", "babel","ruff", "pylint", "Coverage", "pre-commit", "setuptools", "wheel"]
 doc = [
     "sphinx",
@@ -71,7 +71,7 @@ doc = [
     "PyQt5",
     "plotpy",
     "matplotlib",
-    "opencv-python-headless >= 4.8.1.78",
+    "opencv-python-headless >= 4.10.0.84",
 ]
 test = ["pytest", "pytest-xvfb", "jsonschema >= 4"]
 qt = ["qtpy", "PyQt5", "plotpy"]

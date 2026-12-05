@@ -12,7 +12,7 @@ makefun >= 1.13.1
 matplotlib
 myst-nb
 myst_parser
-opencv-python-headless >= 4.8.1.78
+opencv-python-headless >= 4.10.0.84
 packaging >= 21.3
 pandas >= 1.4, < 3.1
 plotly >= 5.0

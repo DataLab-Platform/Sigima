@@ -255,8 +255,8 @@ msgstr "Bibliothèque de tracé pour Python"
 msgid "opencv-python-headless"
 msgstr "opencv-python-headless"
 
-msgid ">= 4.8.1.78"
-msgstr ">= 4.8.1.78"
+msgid ">= 4.10.0.84"
+msgstr ""
 
 msgid "Wrapper package for OpenCV python bindings."
 msgstr "Bibliothèque d'interfaces Python pour OpenCV."
