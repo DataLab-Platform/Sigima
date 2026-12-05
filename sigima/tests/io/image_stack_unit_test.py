@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import skimage.io
+import tifffile
 from guidata.config import ValidationMode, temporary_validation_mode
 
 from sigima.io import (
@@ -19,6 +20,7 @@ from sigima.io import (
     read_images,
 )
 from sigima.io.base import FormatInfo
+from sigima.io.image import funcs
 from sigima.io.image.base import MultipleImagesFormatBase
 from sigima.tests.helpers import get_test_fnames
 from sigima.worker import TextCallbackWorker
@@ -142,3 +144,100 @@ def test_sif_stack_info() -> None:
     assert info.slice_count == len(images)
     assert (info.height, info.width) == images[0].data.shape
     np.testing.assert_array_equal(read_image(fname).data, images[0].data)
+
+
+# Partial reading --------------------------------------------------------------
+
+
+def test_tiff_reads_only_selected_pages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the selected pages of a TIFF stack are decoded."""
+    path = str(tmp_path / "stack.tif")
+    tifffile.imwrite(path, STACK, photometric="minisblack")
+    info = get_image_stack_info(path)
+    assert info == ImageStackInfo(
+        path, "TIFF", 4, 3, 5, "uint16", "uint16", axis="page"
+    )
+    asarray = tifffile.TiffPage.asarray
+    decoded = []
+
+    def record_page(page: tifffile.TiffPage) -> np.ndarray:
+        decoded.append(page.index)
+        return asarray(page)
+
+    monkeypatch.setattr(tifffile.TiffPage, "asarray", record_page)
+    param = ImageStackImportParam.create(first_slice=1, last_slice=3)
+    images = read_images(path, param=param)
+    assert decoded == [1, 2, 3]
+    assert [image.title for image in images] == [
+        f"stack.tif {i:02d}" for i in (1, 2, 3)
+    ]
+    assert images[0].metadata["stack"] == {"index": 1, "count": 5, "axis": "page"}
+    np.testing.assert_array_equal(images[2].data, STACK[3])
+    decoded.clear()
+    np.testing.assert_array_equal(read_image(path).data, STACK[0])
+    assert decoded == [0]
+
+
+def test_single_page_tiff(tmp_path: Path) -> None:
+    """A single-page TIFF is not a stack."""
+    path = str(tmp_path / "single.tif")
+    tifffile.imwrite(path, STACK[0])
+    info = get_image_stack_info(path)
+    assert info is not None and not info.is_stack
+    (image,) = read_images(path)
+    assert image.title == "single.tif"
+    assert "stack" not in image.metadata
+    with pytest.raises(TypeError, match="does not accept"):
+        read_images(str(tmp_path / "x.png"), param=ImageStackImportParam.create(0))
+
+
+def write_sif_with_background(path: Path) -> str:
+    """Write a single-frame SIF file followed by a background image."""
+    source = get_test_fnames("raman1.sif", "image_formats/sif_reader")[0]
+    sif = funcs.SIFFile(source)
+    background = np.arange(sif.width * sif.height, dtype=np.float32)
+    with open(source, "rb") as file:
+        content = file.read()
+    trailer = b"\nCounts\n1\n2\n3\n4\n" + background.tobytes()
+    path.write_bytes(content + trailer)
+    return str(path)
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_sif_reads_only_selected_frames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, background: bool
+) -> None:
+    """SIF frames, background included, are read without decoding the file."""
+    if background:
+        fname = write_sif_with_background(tmp_path / "background.sif")
+    else:
+        fname = get_test_fnames("nd_lum_image_no_glue.sif")[0]
+    expected = funcs.SIFFile(fname).read()
+    assert len(expected) == (2 if background else 10)
+
+    def fail_full_read(_self) -> np.ndarray:
+        pytest.fail("SIF frames must be read one by one")
+
+    monkeypatch.setattr(funcs.SIFFile, "read", fail_full_read)
+    info = get_image_stack_info(fname)
+    assert info.slice_count == len(expected)
+    images = read_images(fname)
+    np.testing.assert_array_equal([image.data for image in images], expected)
+    last = len(expected) - 1
+    (image,) = read_images(fname, param=ImageStackImportParam.create(last))
+    np.testing.assert_array_equal(image.data, expected[last])
+    assert image.title.endswith(f" {last:02d}")
+
+
+def test_truncated_sif(tmp_path: Path) -> None:
+    """A truncated SIF frame gives an explicit error."""
+    source = get_test_fnames("nd_lum_image_no_glue.sif")[0]
+    sif = funcs.SIFFile(source)
+    path = tmp_path / "truncated.sif"
+    with open(source, "rb") as file:
+        path.write_bytes(file.read(sif.m_offset + sif.width * sif.height * 4 * 3))
+    param = ImageStackImportParam.create(first_slice=8, last_slice=9)
+    with pytest.raises(ValueError, match="truncated"):
+        read_images(str(path), param=param)
