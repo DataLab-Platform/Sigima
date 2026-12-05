@@ -12,9 +12,13 @@ import os
 import re
 import sys
 import time
+from typing import Iterable, Iterator
 
 import numpy as np
 from guidata.utils.misc import to_string
+
+#: Marker of a value not computed yet
+_UNKNOWN = object()
 
 
 # MARK: SIF I/O functions
@@ -99,6 +103,7 @@ class SIFFile:
         self.vertical_shift_speed = None
         self.model = None
         self.grating_blaze = None
+        self._background_offset: int | None | object = _UNKNOWN
         self._read_header(filepath)
 
     def __repr__(self) -> str:
@@ -251,6 +256,67 @@ class SIFFile:
                     self.stacksize += 1
                     break
         return data.reshape(self.stacksize, self.height, self.width)
+
+    def _find_background_offset(self) -> int | None:
+        """Return the offset of the background image, or None if there is none.
+
+        Follows the detection of :meth:`read`, without decoding the frames.
+        """
+        frame_nbytes = self.width * self.height * 4
+        with open(self.filepath, "rb") as sif_file:
+            data_end = min(self.m_offset + self.datasize, self.filesize)
+            data_size = (data_end - self.m_offset) // 4
+            sif_file.seek(data_end)
+            while True:
+                line = sif_file.readline()
+                if not line:
+                    return None
+                if line.startswith(b"Counts"):
+                    for _ in range(4):
+                        sif_file.readline()
+                    offset = sif_file.tell()
+                    background_size = min(frame_nbytes, self.filesize - offset) // 4
+                    return offset if background_size == data_size else None
+
+    def get_frame_count(self) -> int:
+        """Return the number of frames read by :meth:`read`, background included.
+
+        Returns:
+            Number of frames.
+        """
+        if self._background_offset is _UNKNOWN:
+            self._background_offset = self._find_background_offset()
+        return self.stacksize + (self._background_offset is not None)
+
+    def iter_frames(self, indices: Iterable[int]) -> Iterator[tuple[int, np.ndarray]]:
+        """Read frames one by one, without decoding the others.
+
+        Args:
+            indices: Indices of the frames, background included, as numbered by
+             :meth:`read`. Each index is taken only when the previous frame is read.
+
+        Yields:
+            Index and data of each frame.
+
+        Raises:
+            ValueError: If a frame is truncated.
+        """
+        count = self.get_frame_count()
+        frame_nbytes = self.width * self.height * 4
+        with open(self.filepath, "rb") as sif_file:
+            for index in indices:
+                if not 0 <= index < count:
+                    raise IndexError(f"Frame {index} out of range [0, {count - 1}]")
+                if index < self.stacksize:
+                    offset = self.m_offset + index * frame_nbytes
+                else:
+                    offset = self._background_offset
+                sif_file.seek(offset)
+                block = sif_file.read(frame_nbytes)
+                if len(block) != frame_nbytes:
+                    raise ValueError(f"{self.filepath} is truncated (frame {index})")
+                data = np.frombuffer(block, dtype=np.float32)
+                yield index, data.reshape(self.height, self.width)
 
 
 def imread_sif(filename: str) -> np.ndarray:

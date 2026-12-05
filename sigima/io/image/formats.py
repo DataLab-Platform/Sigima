@@ -30,8 +30,11 @@ from sigima.io.enums import FileEncoding
 from sigima.io.image import funcs
 from sigima.io.image.base import (
     ImageFormatBase,
+    ImageStackFormatBase,
+    ImageStackInfo,
     MultipleImagesFormatBase,
     SingleImageFormatBase,
+    iter_slice_indices,
 )
 from sigima.io.image.export import (
     get_image_export_capabilities,
@@ -184,7 +187,12 @@ def _decode_tiff_page(page: tifffile.TiffPage) -> np.ndarray:
     return _grayscale_from_samples(data) if data.ndim == 3 else data
 
 
-class ClassicsImageFormat(SingleImageFormatBase):
+def _is_tiff(filename: str) -> bool:
+    """Return True if the file has a TIFF extension."""
+    return osp.splitext(filename)[1].lower() in (".tif", ".tiff")
+
+
+class ClassicsImageFormat(ImageStackFormatBase, SingleImageFormatBase):
     """Object representing classic image file types"""
 
     FORMAT_INFO = FormatInfo(
@@ -193,6 +201,7 @@ class ClassicsImageFormat(SingleImageFormatBase):
         readable=True,
         writeable=True,
     )
+    PARTIAL_READ = True
 
     def read(
         self,
@@ -201,24 +210,94 @@ class ClassicsImageFormat(SingleImageFormatBase):
         *,
         param: gds.DataSet | None = None,
     ) -> list[ImageObj]:
-        """Read one image or all pages of a grayscale TIFF stack."""
-        if osp.splitext(filename)[1].lower() not in (".tif", ".tiff"):
-            return super().read(filename, worker, param=param)
-        self.validate_read_param(param)
-        images: list[ImageObj] = []
+        """Read one image, or a range of pages of a grayscale TIFF stack.
+
+        Args:
+            filename: File name.
+            worker: Callback worker object.
+            param: Range of pages of a TIFF file
+             (:class:`sigima.io.ImageStackImportParam`), or None to read every
+             page. Other formats accept no parameter.
+
+        Returns:
+            Images read.
+        """
+        if not _is_tiff(filename):
+            ImageFormatBase.validate_read_param(self, param)
+            return SingleImageFormatBase.read(self, filename, worker)
+        return super().read(filename, worker, param=param)
+
+    def get_stack_info(self, filename: str) -> ImageStackInfo | None:
+        """Describe the pages of a TIFF file without decoding them.
+
+        Args:
+            filename: File name.
+
+        Returns:
+            Description of the file, or None if it is not a TIFF file.
+        """
+        if not _is_tiff(filename):
+            return None
         # Do not follow references to other TIFF files in OME metadata.
         with tifffile.TiffFile(filename, _multifile=False) as tiff:
             pages = _get_tiff_pages(tiff, filename)
-            for index, page in enumerate(pages):
-                if worker is not None and worker.was_canceled():
-                    break
+            first = pages[0]
+            dtype = str(first.dtype)
+            return ImageStackInfo(
+                filename=filename,
+                format_name="TIFF",
+                width=int(first.imagewidth),
+                height=int(first.imagelength),
+                slice_count=len(pages),
+                data_dtype=dtype,
+                image_dtype=dtype,
+                axis="page",
+            )
+
+    def read_slices(
+        self,
+        filename: str,
+        info: ImageStackInfo,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None = None,
+    ) -> list[ImageObj]:
+        """Read a range of pages of a TIFF file, without decoding the others.
+
+        Args:
+            filename: File name.
+            info: Description of the file.
+            first: First index.
+            last: Last index (included).
+            worker: Callback worker object.
+
+        Returns:
+            Pages ``first`` to ``last``.
+        """
+        images: list[ImageObj] = []
+        with tifffile.TiffFile(filename, _multifile=False) as tiff:
+            pages = _get_tiff_pages(tiff, filename)
+            for index in iter_slice_indices(first, last, worker):
                 image = self._create_image_from_data(
-                    filename, _decode_tiff_page(page), index if len(pages) > 1 else None
+                    filename,
+                    _decode_tiff_page(pages[index]),
+                    index if len(pages) > 1 else None,
                 )
                 images.append(image)
-                if worker is not None:
-                    worker.set_progress((index + 1) / len(pages))
         return images
+
+    def read_first(self, filename: str) -> ImageObj:
+        """Read the image of a file, or the first page of a TIFF file.
+
+        Args:
+            filename: File name.
+
+        Returns:
+            First image.
+        """
+        if not _is_tiff(filename):
+            return self.read(filename)[0]
+        return super().read_first(filename)
 
     @staticmethod
     def read_data(filename: str) -> np.ndarray:
@@ -1132,6 +1211,56 @@ class AndorSIFImageFormat(MultipleImagesFormatBase):
         readable=True,
         writeable=False,
     )
+    PARTIAL_READ = True
+
+    def get_stack_info(self, filename: str) -> ImageStackInfo:
+        """Describe the frames of a file from its header.
+
+        Args:
+            filename: File name.
+
+        Returns:
+            Description of the file.
+        """
+        sif = funcs.SIFFile(filename)
+        return ImageStackInfo(
+            filename=filename,
+            format_name=self.info.name,
+            width=sif.width,
+            height=sif.height,
+            slice_count=sif.get_frame_count(),
+            data_dtype="float32",
+            image_dtype="float32",
+        )
+
+    def read_slices(
+        self,
+        filename: str,
+        info: ImageStackInfo,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None = None,
+    ) -> list[ImageObj]:
+        """Read a range of frames, without decoding the others.
+
+        Args:
+            filename: File name.
+            info: Description of the file.
+            first: First index.
+            last: Last index (included).
+            worker: Callback worker object.
+
+        Returns:
+            Frames ``first`` to ``last``.
+        """
+        images = []
+        sif = funcs.SIFFile(filename)
+        indices = iter_slice_indices(first, last, worker)
+        for index, data in sif.iter_frames(indices):
+            obj = self.create_object(filename, index=index)
+            obj.data = data
+            images.append(obj)
+        return images
 
     @staticmethod
     def read_data(filename: str) -> np.ndarray:

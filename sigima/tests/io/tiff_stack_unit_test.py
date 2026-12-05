@@ -120,7 +120,8 @@ def test_reject_unsupported_tiff_layout(
 def test_cancel_tiff_stack_read_before_next_page(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Report progress and stop decoding as soon as the worker is canceled."""
+    """Report progress, stop decoding as soon as the worker is canceled and return
+    no image."""
     stack = np.arange(5 * 12, dtype=np.uint16).reshape(5, 4, 3)
     path = tmp_path / "stack.tif"
     tifffile.imwrite(path, stack, photometric="minisblack")
@@ -139,7 +140,6 @@ def test_cancel_tiff_stack_read_before_next_page(
     monkeypatch.setattr(tifffile.TiffPage, "asarray", record_page)
     monkeypatch.setattr(worker, "set_progress", cancel_on_progress)
 
-    (image,) = ImageIORegistry.read(str(path), worker=worker)
+    assert not ImageIORegistry.read(str(path), worker=worker)
 
     assert decoded == [0]
-    np.testing.assert_array_equal(image.data, stack[0])
