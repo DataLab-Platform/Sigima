@@ -13,6 +13,7 @@ from typing import ClassVar, Iterator, Literal, Sequence, cast
 
 import guidata.dataset as gds
 import numpy as np
+from tifffile import TiffFileError
 
 from sigima.config import _
 from sigima.io.base import (
@@ -697,5 +698,8 @@ def get_image_stack_info(filename: str) -> ImageStackInfo | None:
     """
     fmt = ImageIORegistry.get_format(filename, IOAction.LOAD)
     if isinstance(fmt, ImageStackFormatBase):
-        return fmt.get_stack_info(filename)
+        try:
+            return fmt.get_stack_info(filename)
+        except TiffFileError as exc:
+            raise ValueError(f"Invalid TIFF file {filename}: {exc}") from exc
     return None

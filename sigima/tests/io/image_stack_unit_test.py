@@ -281,6 +281,14 @@ def test_single_page_tiff(tmp_path: Path) -> None:
         read_images(str(tmp_path / "x.png"), param=ImageStackImportParam.create(0))
 
 
+def test_invalid_tiff_stack_info(tmp_path: Path) -> None:
+    """An invalid TIFF raises the inspection API's ValueError."""
+    path = tmp_path / "invalid.tif"
+    path.write_bytes(b"not a TIFF")
+    with pytest.raises(ValueError, match="Invalid TIFF file .*invalid.tif"):
+        get_image_stack_info(str(path))
+
+
 def write_sif_with_background(path: Path) -> str:
     """Write a single-frame SIF file followed by a background image."""
     source = get_test_fnames("raman1.sif", "image_formats/sif_reader")[0]
