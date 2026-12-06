@@ -5,7 +5,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from struct import pack_into
 
+import imageio.v3 as iio
 import numpy as np
 import pytest
 import skimage.io
@@ -90,6 +92,8 @@ def test_read_range(fmt: FakeStackFormatBase) -> None:
     assert [image.title for image in images] == ["a.fake 02", "a.fake 03"]
     assert [image.metadata["stack"]["index"] for image in images] == [2, 3]
     np.testing.assert_array_equal(images[1].data, STACK[3])
+    assert all(not np.shares_memory(image.data, STACK) for image in images)
+    assert not np.shares_memory(fmt.read_first("a.fake").data, STACK)
     assert fmt.read_first("a.fake").title == "a.fake 00"
 
 
@@ -147,6 +151,90 @@ def test_sif_stack_info() -> None:
 
 
 # Partial reading --------------------------------------------------------------
+
+
+def test_spe_reads_only_selected_frames(tmp_path, monkeypatch) -> None:
+    """SPE inspection reads only the header, followed by indexed frame reads."""
+    spe = pytest.importorskip("imageio.plugins.spe")
+    path = str(tmp_path / "stack.spe")
+    header = bytearray(4100)
+    for dtype, offset, value in [
+        ("<H", 42, 4),
+        ("<h", 108, 3),
+        ("<H", 656, 3),
+        ("<i", 1446, len(STACK)),
+        ("<f", 1992, 2.5),
+    ]:
+        pack_into(dtype, header, offset, value)
+    Path(path).write_bytes(header + STACK.astype("<u2").tobytes())
+    read = spe.SpePlugin.read
+    decoded = []
+
+    def record_frame(plugin, *, index=...):
+        decoded.append(index)
+        return read(plugin, index=index)
+
+    monkeypatch.setattr(spe.SpePlugin, "read", record_frame)
+    info = get_image_stack_info(path)
+    assert not decoded
+    assert info is not None and info.partial_read and info.slice_count == len(STACK)
+    images = read_images(path, param=ImageStackImportParam.create(2, 3))
+    assert decoded == [2, 3]
+    assert images[0].metadata["stack"] == {"index": 2, "count": 5, "axis": "frame"}
+    np.testing.assert_array_equal([image.data for image in images], STACK[2:4])
+
+
+def test_imageio_tiff_reads_selected_pages_of_first_series(
+    tmp_path, monkeypatch
+) -> None:
+    """The indexed reader preserves the series chosen by imageio's full read."""
+    pytest.importorskip("imageio.plugins.tifffile_v3")
+    path = str(tmp_path / "stack.rec")
+    with tifffile.TiffWriter(path) as writer:
+        writer.write(STACK, photometric="minisblack")
+        writer.write(np.zeros((2, 2), dtype=np.uint16))
+    expected = iio.imread(path)
+    asarray = tifffile.TiffPage.asarray
+    decoded = []
+
+    def record_page(page, **kwargs):
+        decoded.append(page.index)
+        return asarray(page, **kwargs)
+
+    monkeypatch.setattr(tifffile.TiffPage, "asarray", record_page)
+    info = get_image_stack_info(path)
+    assert not decoded
+    assert info is not None and info.partial_read and info.slice_count == len(STACK)
+    images = read_images(path, param=ImageStackImportParam.create(2, 3))
+    assert decoded == [2, 3]
+    np.testing.assert_array_equal([image.data for image in images], expected[2:4])
+
+
+def test_imageio_rgb_page_is_not_a_stack(tmp_path) -> None:
+    """An explicit TIFF sample axis is not a frame axis."""
+    pytest.importorskip("imageio.plugins.tifffile_v3")
+    path = str(tmp_path / "rgb.gel")
+    rgb = np.stack([STACK[0], STACK[0] + 3, STACK[0] + 6], axis=-1)
+    tifffile.imwrite(path, rgb, photometric="rgb")
+    info = get_image_stack_info(path)
+    assert info is not None and not info.is_stack
+    (image,) = read_images(path)
+    np.testing.assert_array_equal(image.data, STACK[0] + 3)
+    assert "stack" not in image.metadata
+
+
+def test_imageio_tiff_falls_back_for_unqualified_layout(tmp_path) -> None:
+    """A layout not qualified for selective reads keeps the full-decode path."""
+    pytest.importorskip("imageio.plugins.tifffile_v3")
+    path = str(tmp_path / "stack.ome.gel")
+    tifffile.imwrite(
+        path, STACK, ome=True, metadata={"axes": "TYX"}, photometric="minisblack"
+    )
+    info = get_image_stack_info(path)
+    assert info is not None and not info.partial_read
+    (image,) = read_images(path, param=ImageStackImportParam.create(2))
+    np.testing.assert_array_equal(image.data, STACK[2])
+    assert image.data.base is None
 
 
 def test_tiff_reads_only_selected_pages(

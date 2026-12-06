@@ -277,7 +277,7 @@ class ImageStackImportParam(gds.DataSet, title=_("Image stack import")):
 
 @dataclasses.dataclass(frozen=True)
 class ImageStackInfo:
-    """Description of a file holding one or several images, read without its pixels.
+    """Description of a file holding one or several images.
 
     Returned by :func:`sigima.io.get_image_stack_info`, e.g. to ask which images to
     read with :class:`ImageStackImportParam`.
@@ -296,6 +296,7 @@ class ImageStackInfo:
          ``"center"`` (central image) or ``"all"`` (every image).
         spatial_unit: Spatial unit declared by the file, empty if unknown.
         details: Optional translated format-specific information.
+        partial_read: Whether reading a range avoids decoding unselected images.
     """
 
     filename: str
@@ -309,6 +310,7 @@ class ImageStackInfo:
     default_range: Literal["center", "all"] = "all"
     spatial_unit: str = ""
     details: str = ""
+    partial_read: bool = True
 
     @property
     def axis_label(self) -> str:
@@ -395,8 +397,8 @@ class ImageStackFormatBase(ImageFormatBase):
     """Base image format object for files holding several images.
 
     Reading takes an optional :class:`ImageStackImportParam`: without it, every
-    image is read. Subclasses describe the file without decoding its pixels
-    (:meth:`get_stack_info`) and read a range of images (:meth:`read_slices`).
+    image is read. Subclasses describe the file (:meth:`get_stack_info`) and read
+    a range of images (:meth:`read_slices`), without full decoding when possible.
     Images of a stack get a ``stack`` metadata entry (``index``, ``count``,
     ``axis``). Cancelling the worker returns no image.
     """
@@ -414,7 +416,7 @@ class ImageStackFormatBase(ImageFormatBase):
 
     @abc.abstractmethod
     def get_stack_info(self, filename: str) -> ImageStackInfo | None:
-        """Describe the images of a file, avoiding to decode their pixels.
+        """Describe the images of a file without decoding pixels when possible.
 
         Args:
             filename: File name.
@@ -538,6 +540,8 @@ class MultipleImagesFormatBase(ImageStackFormatBase, SingleImageFormatBase, abc.
         Returns:
             Description of the file.
         """
+        if data.ndim < 2:
+            raise ValueError(f"{filename!r} does not contain a 2D image or stack")
         count = data.shape[0] if data.ndim == 3 else 1
         dtype = str(data.dtype)
         return ImageStackInfo(
@@ -548,6 +552,7 @@ class MultipleImagesFormatBase(ImageStackFormatBase, SingleImageFormatBase, abc.
             slice_count=int(count),
             data_dtype=dtype,
             image_dtype=dtype,
+            partial_read=False,
         )
 
     def get_stack_info(self, filename: str) -> ImageStackInfo:
@@ -568,15 +573,18 @@ class MultipleImagesFormatBase(ImageStackFormatBase, SingleImageFormatBase, abc.
         first: int,
         last: int,
         worker: CallbackWorkerProtocol | None,
+        *,
+        copy_frames: bool = False,
     ) -> list[ImageObj]:
-        """Create the images of a range of an array returned by ``read_data``.
+        """Create images from the selected range of a decoded array.
 
         Args:
             filename: File name.
-            data: Image data.
+            data: Selected image data (the first frame corresponds to ``first``).
             first: First index.
             last: Last index (included).
             worker: Callback worker object.
+            copy_frames: Copy frames to detach them from the full stack.
 
         Returns:
             Images.
@@ -588,9 +596,24 @@ class MultipleImagesFormatBase(ImageStackFormatBase, SingleImageFormatBase, abc.
         images = []
         for index in iter_slice_indices(first, last, worker):
             obj = self.create_object(filename, index=index)
-            obj.data = data[index - first]
+            frame = data[index - first]
+            obj.data = frame.copy() if copy_frames else frame
             images.append(obj)
         return images
+
+    def _select_decoded_frames(
+        self,
+        filename: str,
+        data: np.ndarray,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None,
+    ) -> list[ImageObj]:
+        if data.ndim != 3 or (first == 0 and last == data.shape[0] - 1):
+            return self.slice_data(filename, data, first, last, worker)
+        return self.slice_data(
+            filename, data[first : last + 1], first, last, worker, copy_frames=True
+        )
 
     def read_slices(
         self,
@@ -612,10 +635,9 @@ class MultipleImagesFormatBase(ImageStackFormatBase, SingleImageFormatBase, abc.
         Returns:
             Images ``first`` to ``last``.
         """
-        data = self.read_data(filename)
-        if data.ndim == 3:
-            data = data[first : last + 1]
-        return self.slice_data(filename, data, first, last, worker)
+        return self._select_decoded_frames(
+            filename, self.read_data(filename), first, last, worker
+        )
 
     def read(
         self,
@@ -639,13 +661,23 @@ class MultipleImagesFormatBase(ImageStackFormatBase, SingleImageFormatBase, abc.
         if self.PARTIAL_READ:
             return super().read(filename, worker, param=param)
         self.validate_read_param(param)
+        assert param is None or isinstance(param, ImageStackImportParam)
         # Read the file once: it describes the stack and holds every image.
-        data = self.read_data(filename)
+        return self._read_decoded_stack(
+            filename, self.read_data(filename), worker, param
+        )
+
+    def _read_decoded_stack(
+        self,
+        filename: str,
+        data: np.ndarray,
+        worker: CallbackWorkerProtocol | None,
+        param: ImageStackImportParam | None,
+    ) -> list[ImageObj]:
+        """Validate and extract the range from an already decoded array."""
         info = self.create_stack_info(filename, data)
         first, last = get_slice_range(info, param)
-        if data.ndim == 3:
-            data = data[first : last + 1]
-        images = self.slice_data(filename, data, first, last, worker)
+        images = self._select_decoded_frames(filename, data, first, last, worker)
         return self.finish_stack(info, first, images, worker)
 
 
