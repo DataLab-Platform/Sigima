@@ -1303,14 +1303,14 @@ def _get_imageio_tiff_pages(tiff: tifffile.TiffFile) -> list[tifffile.TiffPage]:
     if not pages:
         return []
     first = pages[0]
+    single_image_axes = first.axes == "YX" or (
+        first.axes in ("YXS", "SYX") and first.samplesperpixel in (2, 3, 4)
+    )
     if (
         len(pages) == 1
         and series.shape == first.shape
         and series.axes == first.axes
-        and (
-            first.axes == "YX"
-            or (first.axes in ("YXS", "SYX") and first.samplesperpixel in (2, 3, 4))
-        )
+        and single_image_axes
     ):
         return pages
     if (
