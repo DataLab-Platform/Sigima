@@ -76,6 +76,8 @@ def _same_signal(first: SignalObj, second: SignalObj) -> None:
         ("sigima.signal.extract_pulse_features", 1),
         ("sigima.image.enclosing_circle", 2),
         ("sigima.image.flatfield", 1),
+        ("sigima.image.normalize", 1),
+        ("sigima.image.normalize", 2),
     ],
 )
 def test_changed_contracts_refuse_old_versions(operation, old_version) -> None:
@@ -203,11 +205,9 @@ def test_image_roi_convention_is_recorded_and_checked() -> None:
     difference = _contract(sigima.proc.image.difference)
     context = describe_call(difference.function, [source, operand])["context"]
     assert context == {"roi_convention": rule}
-    # Signal ROIs are not concerned
+    # Signal ROIs do not use the image convention
     signal = _signal([0, 1, 2, 3], [-2.0, 0.0, 1.0, 4.0])
     signal.roi = sigima.objects.create_signal_roi([[0.5, 2.5]])
-    normalize = _contract(sigima.proc.signal.normalize)
-    assert not describe_call(normalize.function, [signal], None)["context"]
     assert contracts.image_roi_convention([signal]) is None
 
 
@@ -278,9 +278,8 @@ def test_operations_taking_image_roi_parameters() -> None:
         "sigima.image.offset_correction",
     }
     signal = _signal([0, 1, 2, 3], [-2.0, 0.0, 1.0, 4.0])
-    roi = sigima.objects.ROI1DParam.create(xmin=0.5, xmax=2.5)
-    description = describe_call(sigima.proc.signal.extract_roi, [signal], roi)
-    assert not description["context"]
+    signal_extract = _contract(sigima.proc.signal.extract_roi)
+    assert contracts.image_roi_convention([signal], signal_extract) is None
 
 
 def test_ordinary_and_replay_give_the_same_result() -> None:
@@ -436,8 +435,10 @@ def test_prepared_execution_is_picklable() -> None:
     contract = _contract(sigima.proc.signal.extract_rois)
     src = _signal(np.arange(10.0), np.arange(10.0) ** 2)
     rois = [sigima.objects.ROI1DParam.create(xmin=1.0, xmax=3.0)]
+    description = describe_call(contract.function, [src], rois)
     prepared = prepare_execution(
-        contract, [src], values=_json(contract.encode_parameters([rois])), context={}
+        contract, [src], values=_json(description["parameters"]),
+        context=description["context"],
     )
     copy = pickle.loads(pickle.dumps(prepared))
     assert isinstance(copy, PreparedExecution)
@@ -480,3 +481,30 @@ def test_normalize_outputs() -> None:
         normalize_outputs(
             image_contract, sigima.objects.create_image("i", np.ones((2, 2)))
         )
+
+
+@pytest.mark.parametrize("parameter_only", [False, True])
+def test_signal_roi_convention_is_recorded_and_checked(parameter_only) -> None:
+    """Signal ROI calls must not silently replay under a different sample rule."""
+    signal = _signal([4, 3, 2, 1, 0], [1.0, 2.0, 3.0, 4.0, 5.0])
+    if parameter_only:
+        func = sigima.proc.signal.extract_roi
+        param = sigima.objects.ROI1DParam.create(xmin=1.0, xmax=3.0)
+    else:
+        signal.roi = sigima.objects.create_signal_roi([1.0, 3.0])
+        func = sigima.proc.signal.normalize
+        param = sigima.params.NormalizeParam.create(method="maximum")
+    contract = _contract(func)
+    rule = {"rule": "sigima.signal.roi.sample_values", "version": 1}
+    record = describe_call(func, [signal], param)
+    assert record["context"] == {"roi_convention": rule}
+    ordinary = prepare_execution(contract, [signal], param=param)
+    values = record["parameters"]
+    replay = prepare_execution(
+        contract, [signal], values=values, context=ordinary.context
+    )
+    _same_signal(replay.run(), ordinary.run())
+    for wrong in ({}, {"roi_convention": dict(contracts.IMAGE_ROI_CONVENTION)}):
+        with pytest.raises(ExecutionError) as info:
+            prepare_execution(contract, [signal], values=values, context=wrong)
+        assert info.value.code == "unsupported_context"

@@ -22,6 +22,9 @@ The `sigima` package requires the following Python modules:
     * - scikit-image
       - >= 0.19.2, < 0.27
       - Image processing in Python
+    * - tifffile
+      - >= 2023.12.9
+      - Read and write TIFF files
     * - imagecodecs
       - >= 2024.12.30 (sys_platform != 'emscripten')
       - Image transformation, compression, and decompression codecs
@@ -140,7 +143,7 @@ Optional modules for building the documentation:
       - 
       - Python plotting package
     * - opencv-python-headless
-      - >= 4.8.1.78
+      - >= 4.10.0.84
       - Wrapper package for OpenCV python bindings.
 
 Optional modules for running test suite:

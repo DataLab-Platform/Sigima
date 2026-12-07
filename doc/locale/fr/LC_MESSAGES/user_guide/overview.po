@@ -291,6 +291,9 @@ msgstr "**Spécialisés** : Spiricon (.scor-data), Dürr NDT (.xyz), FT-Lab (.im
 msgid "Each format preserves relevant metadata when available, such as DICOM medical imaging headers or acquisition parameters from scientific instruments. Scientific and specialized formats are read-only."
 msgstr "Chaque format préserve les métadonnées pertinentes lorsqu'elles sont disponibles, comme les en-têtes d'imagerie médicale DICOM ou les paramètres d'acquisition d'instruments scientifiques. Les formats scientifiques et spécialisés sont en lecture seule."
 
+msgid "For a single series of matching 2D grayscale TIFF pages, :py:func:`sigima.io.read_images` returns one image per page in file order, with the original pixel values. TIFF pyramids, multiple series and other unsupported stack layouts are rejected instead of returning partial data."
+msgstr "Pour une série unique de pages TIFF 2D homogènes en niveaux de gris, :py:func:`sigima.io.read_images` renvoie une image par page, dans l'ordre du fichier et avec les valeurs de pixels d'origine. Les pyramides TIFF, les fichiers à plusieurs séries et les autres dispositions non prises en charge sont refusés au lieu de produire un résultat partiel."
+
 msgid "Define rectangular, circular, or polygonal regions of interest for localized analysis or processing."
 msgstr "Définissez des régions d'intérêt rectangulaires, circulaires ou polygonales pour une analyse ou un traitement localisé."
 

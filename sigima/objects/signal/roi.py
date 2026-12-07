@@ -35,6 +35,12 @@ if TYPE_CHECKING:
     from sigima.objects.signal.object import SignalObj
 
 
+def _physical_selection(x: np.ndarray, xmin: float, xmax: float) -> np.ndarray:
+    """Select sample coordinates in a closed physical interval."""
+    values = x.real
+    return (np.float64(xmin) <= values) & (values <= np.float64(xmax))
+
+
 class ROI1DParam(base.BaseROIParam["SignalObj", "SegmentROI"]):
     """Signal ROI parameters"""
 
@@ -67,8 +73,13 @@ class ROI1DParam(base.BaseROIParam["SignalObj", "SegmentROI"]):
             Data in ROI
         """
         assert isinstance(self.xmin, float) and isinstance(self.xmax, float)
-        imin, imax = np.searchsorted(obj.x, [self.xmin, self.xmax])
-        return np.array([obj.x[imin:imax], obj.y[imin:imax]])
+        selected = self.sample_mask(obj)
+        return np.array([obj.x[selected], obj.y[selected]])
+
+    def sample_mask(self, obj: SignalObj) -> np.ndarray:
+        """Return a one-dimensional mask, true for selected samples."""
+        assert isinstance(self.xmin, float) and isinstance(self.xmax, float)
+        return _physical_selection(obj.x, self.xmin, self.xmax)
 
 
 class SegmentROI(base.BaseSingleROI["SignalObj", ROI1DParam]):
@@ -89,8 +100,47 @@ class SegmentROI(base.BaseSingleROI["SignalObj", ROI1DParam]):
         """
         if len(self.coords) != 2:
             raise ValueError("Invalid ROI segment coords (2 values expected)")
-        if self.coords[0] >= self.coords[1]:
-            raise ValueError("Invalid ROI segment coords (xmin >= xmax)")
+        start, stop = self.coords
+        if stop < start or (self.indices and start == stop):
+            raise ValueError("Invalid ROI segment coordinate order")
+
+    def get_indices_coords(self, obj: SignalObj) -> list[int]:
+        """Return half-open bounds without admitting unselected samples."""
+        if self.indices:
+            return self.coords.tolist()
+        values = obj.x.real
+        if not (np.all(values[:-1] <= values[1:]) or np.all(values[:-1] >= values[1:])):
+            raise ValueError("Physical ROI to indices requires monotonic X")
+        selected = np.flatnonzero(self.sample_mask(obj))
+        if not selected.size:
+            raise ValueError("Cannot convert an empty physical ROI to indices")
+        return [int(selected[0]), int(selected[-1]) + 1]
+
+    def get_physical_coords(self, obj: SignalObj) -> list[float]:
+        """Return physical bounds (the envelope of an index ROI)."""
+        if not self.indices:
+            return self.coords.tolist()
+        selected = self.sample_mask(obj)
+        values = obj.x.real[selected]
+        if not values.size:
+            raise ValueError("Cannot convert an empty index ROI to physical bounds")
+        return [float(values.min()), float(values.max())]
+
+    def set_physical_coords(self, obj: SignalObj, coords: np.ndarray) -> None:
+        """Move an ROI to physical bounds, keeping its coordinate system."""
+        physical = SegmentROI(coords, indices=False)
+        if self.indices:
+            self.coords = np.asarray(physical.get_indices_coords(obj), dtype=int)
+        else:
+            self.coords = physical.coords
+
+    def set_indices_coords(self, obj: SignalObj, coords: np.ndarray) -> None:
+        """Move an ROI to a half-open index slice, keeping its coordinate system."""
+        index_roi = SegmentROI(coords, indices=True)
+        if self.indices:
+            self.coords = index_roi.coords
+        else:
+            self.coords = np.asarray(_exact_physical_coords(index_roi, obj))
 
     def get_coords_html_rows(self) -> list[tuple[str, str]]:
         """Return HTML table rows describing the segment coordinates."""
@@ -115,8 +165,20 @@ class SegmentROI(base.BaseSingleROI["SignalObj", ROI1DParam]):
         Returns:
             Data in ROI
         """
-        imin, imax = self.get_indices_coords(obj)
-        return obj.x[imin:imax], obj.y[imin:imax]
+        if self.indices:
+            start, stop = self.coords
+            return obj.x[start:stop], obj.y[start:stop]
+        selected = self.sample_mask(obj)
+        return obj.x[selected], obj.y[selected]
+
+    def sample_mask(self, obj: SignalObj) -> np.ndarray:
+        """Return a one-dimensional mask, true for selected samples."""
+        start, stop = self.coords
+        if not self.indices:
+            return _physical_selection(obj.x, start, stop)
+        mask = np.zeros(obj.x.shape, dtype=bool)
+        mask[start:stop] = True
+        return mask
 
     def to_mask(self, obj: SignalObj) -> np.ndarray:
         """Create mask from ROI
@@ -125,12 +187,9 @@ class SegmentROI(base.BaseSingleROI["SignalObj", ROI1DParam]):
             obj: signal object
 
         Returns:
-            Mask (boolean array where True values are inside the ROI)
+            Mask (boolean array where True values are outside the ROI)
         """
-        mask = np.ones_like(obj.xydata, dtype=bool)
-        imin, imax = self.get_indices_coords(obj)
-        mask[:, imin:imax] = False
-        return mask
+        return np.broadcast_to(~self.sample_mask(obj), obj.xydata.shape).copy()
 
     # pylint: disable=unused-argument
     def to_param(self, obj: SignalObj, index: int) -> ROI1DParam:
@@ -143,8 +202,18 @@ class SegmentROI(base.BaseSingleROI["SignalObj", ROI1DParam]):
         gtitle = base.get_generic_roi_title(index)
         param = ROI1DParam(gtitle)
         param.title = self.title or gtitle
-        param.xmin, param.xmax = self.get_physical_coords(obj)
+        param.xmin, param.xmax = _exact_physical_coords(self, obj)
         return param
+
+
+def _exact_physical_coords(roi: SegmentROI, obj: SignalObj) -> list[float]:
+    """Return physical bounds only if they preserve the selected samples."""
+    xmin, xmax = roi.get_physical_coords(obj)
+    if roi.indices and not np.array_equal(
+        roi.sample_mask(obj), _physical_selection(obj.x, xmin, xmax)
+    ):
+        raise ValueError("Index ROI does not match a single physical interval")
+    return [xmin, xmax]
 
 
 class SignalROI(base.BaseROI["SignalObj", SegmentROI, ROI1DParam]):
@@ -207,34 +276,23 @@ class SignalROI(base.BaseROI["SignalObj", SegmentROI, ROI1DParam]):
         Returns:
             Inverted ROI
         """
-        clipped_roi = self.clipped(x_min, x_max)
-        union_roi = clipped_roi.union()
-        roi_delimiter_list = np.array(
-            [roi.coords for roi in union_roi.single_rois]
-        ).reshape(-1)
-
-        if len(roi_delimiter_list) == 0:
-            # No ROIs: inverted ROI is the whole signal
+        union_roi = self.clipped(x_min, x_max).union()
+        if not union_roi.single_rois:
             raise ValueError("No ROIs defined, cannot invert")
-        if len(roi_delimiter_list) % 2 != 0:
-            # Odd number of delimiters: add signal limits
-            raise ValueError("Internal error: odd number of ROI delimiters")
 
-        if roi_delimiter_list[0] == x_min:
-            # First delimiter is signal min: remove it
-            roi_delimiter_list = roi_delimiter_list[1:]
-        else:
-            # Add signal min as first delimiter
-            roi_delimiter_list = np.insert(roi_delimiter_list, 0, x_min)
-
-        if roi_delimiter_list[-1] == x_max:
-            # Last delimiter is signal max: remove it
-            roi_delimiter_list = roi_delimiter_list[:-1]
-        else:
-            # Add signal max as last delimiter
-            roi_delimiter_list = np.append(roi_delimiter_list, x_max)
-
-        return create_signal_roi(np.array(roi_delimiter_list).reshape(-1, 2))
+        # Physical intervals are closed. Use the adjacent representable
+        # bounds so the complement does not also contain the ROI endpoints.
+        complement = SignalROI()
+        lo = x_min
+        for segment in union_roi.single_rois:
+            start, stop = segment.coords
+            hi = np.nextafter(start, -np.inf)
+            if lo <= hi:
+                complement.add_roi(SegmentROI([lo, hi], indices=False))
+            lo = np.nextafter(stop, np.inf)
+        if lo <= x_max:
+            complement.add_roi(SegmentROI([lo, x_max], indices=False))
+        return complement
 
     @staticmethod
     def get_compatible_single_roi_classes() -> list[Type[SegmentROI]]:

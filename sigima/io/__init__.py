@@ -35,6 +35,19 @@ It includes the following main functions:
 .. autofunction:: write_image
 .. autofunction:: write_images
 
+TIFF image import
+^^^^^^^^^^^^^^^^^
+
+:py:func:`read_images` returns one image per page of a TIFF stack in file order.
+Supported stacks contain a single series of 2D grayscale pages with the same
+shape, data type and photometric interpretation, along one stack axis. Pixel
+values are preserved exactly. :py:func:`read_image` returns the first image.
+
+Pyramids, multiple series, volumes stored in a single page and color or
+multidimensional stacks raise an error instead of returning only part of the
+data. Single RGB or RGBA images are still converted to grayscale without
+rescaling the intensity range.
+
 RAW image import
 ^^^^^^^^^^^^^^^^
 

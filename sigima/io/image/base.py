@@ -183,14 +183,19 @@ class SingleImageFormatBase(ImageFormatBase):
             List of image objects
         """
         self.validate_read_param(param)
-        # Default implementation covers the case of a single image:
-        obj = self.create_object(filename)
-        obj.data = self.read_data(filename)
-        unique_values = np.unique(obj.data)
+        return [self._create_image_from_data(filename, self.read_data(filename))]
+
+    def _create_image_from_data(
+        self, filename: str, data: np.ndarray, index: int | None = None
+    ) -> ImageObj:
+        """Create an image and set its LUT range if it has only two values."""
+        obj = self.create_object(filename, index)
+        obj.data = data
+        unique_values = np.unique(data)
         if len(unique_values) == 2:
             # Binary image: set LUT range to unique values
             obj.zscalemin, obj.zscalemax = unique_values.tolist()
-        return [obj]
+        return obj
 
     @staticmethod
     @abc.abstractmethod

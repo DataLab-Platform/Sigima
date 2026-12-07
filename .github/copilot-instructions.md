@@ -39,7 +39,7 @@ peak_indices = peakdetection.peak_indices(obj.y, thres=0.5)
 - **Python**: 3.10+ (`from __future__ import annotations`)
 - **Core**: NumPy (≥1.22), SciPy (≥1.10.1), scikit-image (≥0.19.2), pandas (≥1.4)
 - **GUI Parameters**: guidata (≥3.17.0) for `DataSet` parameter classes (no Qt binding required)
-- **Optional extras**: `opencv` (opencv-python-headless ≥4.8.1.78, for `blob_opencv`), `plotly` (Plotly backend of `sigima.viz`); `pydicom` (in no extra) is required to read DICOM files
+- **Optional extras**: `opencv` (opencv-python-headless ≥4.10.0.84, for `blob_opencv`), `plotly` (Plotly backend of `sigima.viz`); `pydicom` (in no extra) is required to read DICOM files
 - **Testing**: pytest with `--gui` flag for visual validation
 - **Linting**: Ruff (preferred), Pylint
 - **Docs**: Sphinx with French translations (sphinx-intl)

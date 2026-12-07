@@ -36,6 +36,7 @@ dependencies = [
     "NumPy >= 1.22, < 2.6",
     "SciPy >= 1.10.1, < 1.19",
     "scikit-image >= 0.19.2, < 0.27",
+    "tifffile >= 2023.12.9",
     # Excluded on Emscripten: no imagecodecs wheel for Pyodide 0.26 (DataLab-Web),
     # nor emscripten-forge package; tifffile then reads uncompressed TIFF only
     "imagecodecs >= 2024.12.30; sys_platform != 'emscripten'",
@@ -56,7 +57,7 @@ Homepage = "https://github.com/DataLab-Platform/Sigima"
 Documentation = "https://sigima.readthedocs.io/"
 
 [project.optional-dependencies]
-opencv = ["opencv-python-headless >= 4.8.1.78"]
+opencv = ["opencv-python-headless >= 4.10.0.84"]
 dev = ["build", "babel","ruff", "pylint", "Coverage", "pre-commit", "setuptools", "wheel"]
 doc = [
     "sphinx",
@@ -71,7 +72,7 @@ doc = [
     "PyQt5",
     "plotpy",
     "matplotlib",
-    "opencv-python-headless >= 4.8.1.78",
+    "opencv-python-headless >= 4.10.0.84",
 ]
 test = ["pytest", "pytest-xvfb", "jsonschema >= 4"]
 qt = ["qtpy", "PyQt5", "plotpy"]
