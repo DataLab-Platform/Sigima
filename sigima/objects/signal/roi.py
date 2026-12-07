@@ -140,16 +140,7 @@ class SegmentROI(base.BaseSingleROI["SignalObj", ROI1DParam]):
         if self.indices:
             self.coords = index_roi.coords
         else:
-            self.coords = np.asarray(index_roi._get_exact_physical_coords(obj))
-
-    def _get_exact_physical_coords(self, obj: SignalObj) -> list[float]:
-        """Return physical bounds only if they preserve the selected samples."""
-        xmin, xmax = self.get_physical_coords(obj)
-        if self.indices and not np.array_equal(
-            self.sample_mask(obj), _physical_selection(obj.x, xmin, xmax)
-        ):
-            raise ValueError("Index ROI does not match a single physical interval")
-        return [xmin, xmax]
+            self.coords = np.asarray(_exact_physical_coords(index_roi, obj))
 
     def get_coords_html_rows(self) -> list[tuple[str, str]]:
         """Return HTML table rows describing the segment coordinates."""
@@ -211,8 +202,18 @@ class SegmentROI(base.BaseSingleROI["SignalObj", ROI1DParam]):
         gtitle = base.get_generic_roi_title(index)
         param = ROI1DParam(gtitle)
         param.title = self.title or gtitle
-        param.xmin, param.xmax = self._get_exact_physical_coords(obj)
+        param.xmin, param.xmax = _exact_physical_coords(self, obj)
         return param
+
+
+def _exact_physical_coords(roi: SegmentROI, obj: SignalObj) -> list[float]:
+    """Return physical bounds only if they preserve the selected samples."""
+    xmin, xmax = roi.get_physical_coords(obj)
+    if roi.indices and not np.array_equal(
+        roi.sample_mask(obj), _physical_selection(obj.x, xmin, xmax)
+    ):
+        raise ValueError("Index ROI does not match a single physical interval")
+    return [xmin, xmax]
 
 
 class SignalROI(base.BaseROI["SignalObj", SegmentROI, ROI1DParam]):
