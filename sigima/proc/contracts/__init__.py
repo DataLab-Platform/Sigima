@@ -80,6 +80,7 @@ if TYPE_CHECKING:
     from sigima.proc.contracts.execution import (
         EXECUTION_ERROR_CODES,
         IMAGE_ROI_CONVENTION,
+        SIGNAL_ROI_CONVENTION,
         ExecutionError,
         PreparedExecution,
         default_roles,
@@ -146,6 +147,7 @@ _NAMES = {
     "execution": (
         "EXECUTION_ERROR_CODES",
         "IMAGE_ROI_CONVENTION",
+        "SIGNAL_ROI_CONVENTION",
         "ExecutionError",
         "PreparedExecution",
         "default_roles",
@@ -184,6 +186,7 @@ __all__ = [
     "OBJECT_KINDS",
     "OVERLAP_GRID_LINEAR",
     "PARAMETER_CODEC_VERSION",
+    "SIGNAL_ROI_CONVENTION",
     "SMALLEST_GRID_LINEAR_HOLD",
     "SOURCE_GRID_LINEAR",
     "SOURCE_GRID_LINEAR_HOLD",
