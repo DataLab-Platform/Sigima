@@ -77,3 +77,34 @@ def test_move_index_roi_using_physical_bounds_on_decreasing_x() -> None:
     roi.set_physical_coords(signal, np.array([2.0, 6.0]))
     assert roi.get_indices_coords(signal) == [4, 9]
     np.testing.assert_array_equal(roi.get_data(signal)[0], [6, 5, 4, 3, 2])
+
+
+@pytest.mark.parametrize("direction", [1, -1], ids=["increasing", "decreasing"])
+@pytest.mark.parametrize("indices", [[2, 6], [7, 11], [10, 11]])
+def test_set_indices_coords_on_physical_roi(direction, indices) -> None:
+    """Preserve the half-open slice when moving a physical ROI."""
+    x = direction * np.arange(11.0)
+    y = np.arange(x.size, dtype=float)
+    signal = create_signal("signal", x, y)
+    roi = create_signal_roi([0.0, 1.0]).get_single_roi(0)
+
+    roi.set_indices_coords(signal, np.array(indices))
+
+    assert not roi.indices
+    selected = slice(*indices)
+    actual_x, actual_y = roi.get_data(signal)
+    np.testing.assert_array_equal(actual_x, x[selected])
+    np.testing.assert_array_equal(actual_y, y[selected])
+    assert roi.get_indices_coords(signal) == indices
+
+
+def test_set_indices_coords_refuses_ambiguous_physical_roi() -> None:
+    """Leave the ROI unchanged if the slice divides equal X coordinates."""
+    x = np.array([0.0, 1.0, 1.0, 2.0])
+    signal = create_signal("signal", x, x)
+    roi = create_signal_roi([0.0, 2.0]).get_single_roi(0)
+
+    with pytest.raises(ValueError, match="single physical interval"):
+        roi.set_indices_coords(signal, np.array([0, 2]))
+
+    np.testing.assert_array_equal(roi.get_physical_coords(signal), [0.0, 2.0])
