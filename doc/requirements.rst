@@ -145,6 +145,9 @@ Optional modules for building the documentation:
     * - opencv-python-headless
       - >= 4.10.0.84
       - Wrapper package for OpenCV python bindings.
+    * - nibabel
+      - >= 5.3
+      - Access a multitude of neuroimaging data formats
 
 Optional modules for running test suite:
 

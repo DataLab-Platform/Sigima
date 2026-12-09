@@ -111,6 +111,8 @@ I/O parameters
     :no-index:
 .. autodataset:: sigima.params.RawImageImportParam
     :no-index:
+.. autodataset:: sigima.params.ImageStackImportParam
+    :no-index:
 .. autodataset:: sigima.io.convenience.SaveToDirectoryParam
     :no-index:
 
@@ -369,6 +371,7 @@ __all__ = [
     "HistogramParam",
     "HoughCircleParam",
     "ImageExportParam",
+    "ImageStackImportParam",
     "InterpolationParam",
     "LineProfileParam",
     "Log10ZPlusNParam",
@@ -409,6 +412,7 @@ __all__ = [
 ]
 
 from sigima.io.convenience import SaveToDirectoryParam
+from sigima.io.image.base import ImageStackImportParam
 from sigima.io.image.export import ImageExportParam
 from sigima.io.image.raw import RawImageImportParam
 from sigima.proc.base import (
