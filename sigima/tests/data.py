@@ -417,8 +417,8 @@ def create_test_signal_rois(
     roi_coords = {
         "segment": {
             CLASS_NAME: "SegmentROI",
-            True: [50, 100],  # indices [x0, dx]
-            False: [7.5, 10.0],  # physical
+            True: [50, 100],  # half-open index bounds
+            False: [float(obj.x[50]), float(obj.x[99])],  # inclusive physical bounds
         },
     }
     for indices in (True, False):

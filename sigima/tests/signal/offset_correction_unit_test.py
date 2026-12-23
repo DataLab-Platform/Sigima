@@ -25,8 +25,8 @@ def test_signal_offset_correction() -> None:
     s2 = sigima.proc.signal.offset_correction(s1, param)
 
     # Check that the offset correction has been applied
-    imin, imax = np.searchsorted(s1.x, [param.xmin, param.xmax])
-    offset = np.mean(s1.y[imin:imax])
+    selected = (param.xmin <= s1.x) & (s1.x <= param.xmax)
+    offset = np.mean(s1.y[selected])
     assert np.allclose(s2.y, s1.y - offset), "Offset correction failed"
 
 

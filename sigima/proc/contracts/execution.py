@@ -32,7 +32,9 @@ interest, the position of the results computed in it and the move of regions of
 interest by flips, rotations, transposition and translation follow the same
 pixels. Earlier Sigima versions (before 1.4) rounded bounds to the nearest pixel
 indices: a replay refuses such a call recorded without this rule
-(``unsupported_context``) instead of giving another result.
+(``unsupported_context``) instead of giving another result. Signal ROIs record
+``sigima.signal.roi.sample_values`` under the same key. Physical signal intervals
+select samples by X value, with both bounds included.
 
 Errors carry a stable ``code`` (:class:`ExecutionError`); scientific refusals of a
 policy keep their own exception
@@ -52,7 +54,7 @@ from importlib import metadata
 from typing import Any, Callable
 
 from sigima.config import options
-from sigima.objects import ImageObj, ROI2DParam, SignalObj
+from sigima.objects import ImageObj, ROI1DParam, ROI2DParam, SignalObj
 from sigima.objects.scalar.geometry import GeometryResult
 from sigima.objects.scalar.table import TableResult
 from sigima.proc.contracts.codec import PARAMETER_CODEC_VERSION, encode_value
@@ -70,6 +72,7 @@ from sigima.proc.contracts.registry import OperationContract, contract_for_funct
 __all__ = [
     "EXECUTION_ERROR_CODES",
     "IMAGE_ROI_CONVENTION",
+    "SIGNAL_ROI_CONVENTION",
     "ExecutionError",
     "PreparedExecution",
     "default_roles",
@@ -94,6 +97,11 @@ EXECUTION_ERROR_CODES = (
 #: their shape, bounds included (recorded under ``roi_convention``)
 IMAGE_ROI_CONVENTION = types.MappingProxyType(
     {"rule": "sigima.image.roi.pixel_centers", "version": 1}
+)
+
+#: Selection of signal samples by physical value, with both bounds included.
+SIGNAL_ROI_CONVENTION = types.MappingProxyType(
+    {"rule": "sigima.signal.roi.sample_values", "version": 1}
 )
 
 _KINDS: tuple[tuple[type, str], ...] = (
@@ -174,27 +182,42 @@ def image_roi_convention(
     return None
 
 
-def _check_image_roi_convention(
+def _roi_convention(
+    inputs: Sequence[Any], contract: OperationContract
+) -> dict[str, Any] | None:
+    """Return the sample or pixel selection rule for this operation."""
+    image = image_roi_convention(inputs, contract)
+    if image is not None:
+        return image
+    if any(role.kind == "signal" for role in contract.inputs) and any(
+        issubclass(spec.paramclass, ROI1DParam) for spec in contract.parameters
+    ):
+        return dict(SIGNAL_ROI_CONVENTION)
+    for obj in inputs:
+        roi = obj.roi if isinstance(obj, SignalObj) else None
+        if roi is not None and not roi.is_empty():
+            return dict(SIGNAL_ROI_CONVENTION)
+    return None
+
+
+def _check_roi_convention(
     context: dict[str, Any], inputs: list[Any], contract: OperationContract
 ) -> None:
-    """Check that a replay depending on image regions of interest recorded the rule.
-
-    Raises:
-        ExecutionError: ``unsupported_context`` if an input image carries regions
-         of interest or the operation takes image regions of interest as
-         parameters, and the recorded rule is missing or another one.
-    """
-    expected = image_roi_convention(inputs, contract)
+    """Prevent old records from selecting different samples or pixels on replay."""
+    expected = _roi_convention(inputs, contract)
     if expected is None or context.get("roi_convention") == expected:
         return
     recorded = context.get("roi_convention")
-    if recorded is None:
-        detail = (
-            "the selection of image pixels in regions of interest was not recorded "
-            "(call recorded before Sigima 1.4, which selected other pixels)"
-        )
+    if expected == IMAGE_ROI_CONVENTION:
+        if recorded is None:
+            detail = (
+                "the selection of image pixels in regions of interest was not recorded "
+                "(call recorded before Sigima 1.4, which selected other pixels)"
+            )
+        else:
+            detail = f"unsupported image ROI convention {recorded!r}"
     else:
-        detail = f"unsupported image ROI convention {recorded!r}"
+        detail = f"unsupported or missing signal ROI convention {recorded!r}"
     raise ExecutionError("unsupported_context", detail)
 
 
@@ -322,7 +345,7 @@ def describe_call(
     }
     description["pattern"] = contract.pattern
     description["options"] = _current_options(contract)
-    convention = image_roi_convention(inputs, contract)
+    convention = _roi_convention(inputs, contract)
     if convention is not None:
         description["context"]["roi_convention"] = convention
     if _inputs_match(contract, inputs):
@@ -482,7 +505,7 @@ def prepare_execution(
         arguments = _parameter_arguments(contract, param)
     replay = context is not None
     if replay:
-        _check_image_roi_convention(context, list(inputs), contract)
+        _check_roi_convention(context, list(inputs), contract)
     option_values: dict[str, Any] = {}
     if contract.reads_options:
         if replay:
@@ -509,7 +532,7 @@ def prepare_execution(
     exec_context: dict[str, Any] = {"x_alignment": record}
     if option_values:
         exec_context["options"] = dict(option_values)
-    convention = image_roi_convention(inputs, contract)
+    convention = _roi_convention(inputs, contract)
     if convention is not None:
         exec_context["roi_convention"] = convention
     return PreparedExecution(

@@ -87,9 +87,24 @@ def patch_datalab_client_example():
     return patch_simpleremoteproxy_for_stub()
 
 
+#: Announcement banner shared by the websites of the DataLab Platform projects,
+#: published from https://github.com/DataLab-Platform/announcement (an empty
+#: fragment shows no banner): it can be changed without rebuilding this site
+ANNOUNCEMENT_URL = "https://datalab-platform.com/announcement/{language}.html"
+
+
+def set_announcement(app, config):
+    """Show the shared announcement banner in the language of the documentation."""
+    language = "fr" if (config.language or "").startswith("fr") else "en"
+    config.html_theme_options["announcement"] = ANNOUNCEMENT_URL.format(
+        language=language
+    )
+
+
 def setup(app):
     """Setup function for Sphinx."""
     app.add_directive("options-table", OptionsTableDirective)
+    app.connect("config-inited", set_announcement)
     app.connect("builder-inited", exclude_api_from_gettext)
 
 
@@ -180,10 +195,6 @@ html_logo = "images/Sigima-Banner.svg"
 html_favicon = "_static/favicon.ico"
 html_show_sourcelink = False
 templates_path = ["_templates"]
-# if "language=fr" in sys.argv:
-#     ann = ""  # noqa: E501
-# else:
-#     ann = ""  # noqa: E501
 html_theme_options = {
     "show_toc_level": 2,
     "github_url": "https://github.com/DataLab-Platform/Sigima/",
@@ -213,7 +224,6 @@ html_theme_options = {
             "attributes": {"target": "_blank"},
         },
     ],
-    # "announcement": ann,
 }
 html_static_path = ["_static"]
 

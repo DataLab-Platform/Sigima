@@ -62,6 +62,11 @@ and version:
   :data:`sigima.proc.contracts.IMAGE_ROI_CONVENTION`), recorded when an input
   image carries regions of interest or when the operation takes image regions of
   interest as parameters (ROI extraction, erasing, offset correction);
+- the selection of signal samples by regions of interest
+  (``sigima.signal.roi.sample_values``,
+  :data:`sigima.proc.contracts.SIGNAL_ROI_CONVENTION`), recorded when an input
+  signal carries regions of interest or when the operation takes signal regions
+  of interest as parameters;
 - the alignment of signals on a common X grid, for operations combining several
   signals (``sigima.signal.x_alignment.*`` policies).
 

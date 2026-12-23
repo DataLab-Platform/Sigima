@@ -305,11 +305,11 @@ def test_signal_roi_inversion() -> None:
     assert inverted.single_rois[0].coords[0] == x_min, (
         "First segment should start at x_min"
     )
-    assert inverted.single_rois[0].coords[1] == 20, (
-        "First segment should end at ROI start"
+    assert inverted.single_rois[0].coords[1] < 20, (
+        "First segment should end before ROI start"
     )
-    assert inverted.single_rois[1].coords[0] == 30, (
-        "Second segment should start at ROI end"
+    assert inverted.single_rois[1].coords[0] > 30, (
+        "Second segment should start after ROI end"
     )
     assert inverted.single_rois[1].coords[1] == x_max, (
         "Second segment should end at x_max"
@@ -319,7 +319,7 @@ def test_signal_roi_inversion() -> None:
     roi_start = sigima.objects.create_signal_roi([[x_min, 20]], indices=False)
     inverted_start = roi_start.inverted(x_min, x_max)
     assert len(inverted_start) == 1, "ROI at start should create one inverted segment"
-    assert inverted_start.single_rois[0].coords[0] == 20, (
+    assert inverted_start.single_rois[0].coords[0] > 20, (
         "Inverted segment should start after ROI"
     )
     assert inverted_start.single_rois[0].coords[1] == x_max, (
@@ -333,7 +333,7 @@ def test_signal_roi_inversion() -> None:
     assert inverted_end.single_rois[0].coords[0] == x_min, (
         "Inverted segment should start at x_min"
     )
-    assert inverted_end.single_rois[0].coords[1] == 30, (
+    assert inverted_end.single_rois[0].coords[1] < 30, (
         "Inverted segment should end before ROI"
     )
 
