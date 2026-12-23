@@ -70,6 +70,88 @@ applications can invert the display. Writing RAW files is not supported.
 
 .. autodataset:: sigima.io.RawImageImportParam
 
+Multi-image files
+^^^^^^^^^^^^^^^^^
+
+Some files hold several images of the same size: slices of a NIfTI volume, pages of
+a TIFF stack, frames of an Andor SIF file or of other multi-frame formats. Without
+read parameters, :py:func:`read_images` returns all of them, and
+:py:func:`read_image` returns only the first one. An
+:py:class:`ImageStackImportParam` instance selects a range of images, in the order
+of the file: bounds are included and indexed from zero, and one image is returned
+per index, by increasing index. NIfTI volumes, TIFF stacks and SIF files decode only
+the selected images. :py:func:`get_image_stack_info` describes a file without
+decoding its images (for the other multi-frame formats, the file may be read
+entirely), e.g. to ask which images to read: it returns None for formats that hold
+a single image. Images read from a file holding several images get a ``stack``
+metadata entry: their index in the file (``index``), the number of images of the
+file (``count``) and the kind of these images (``axis``: ``"slice"``, ``"page"`` or
+``"frame"``).
+
+.. code-block:: python
+
+    from sigima.io import ImageStackImportParam, get_image_stack_info, read_images
+
+    info = get_image_stack_info("stack.tif")
+    selection = ImageStackImportParam.create(first_slice=2, last_slice=4)
+    images = read_images("stack.tif", param=selection)
+    assert len(images) == 3
+
+.. autodataset:: sigima.io.ImageStackImportParam
+.. autofunction:: get_image_stack_info
+.. autoclass:: ImageStackInfo
+    :members: axis_label, is_stack, slice_nbytes, default_selection
+
+NIfTI image import
+^^^^^^^^^^^^^^^^^^
+
+Single-file NIfTI-1 and NIfTI-2 images (``*.nii`` and ``*.nii.gz``) holding real
+scalar values are read when NiBabel is installed (``pip install sigima[neuroimaging]``).
+A 2D image (or a volume of a single slice) is read directly. A 3D volume is a stack
+of slices along the third axis of the file (see the previous section): only
+the selected slices are read, and :py:func:`get_image_stack_info` reads the header only.
+Its ``default_selection`` suggests the central slice, and its ``details`` mention the
+scaling of the values. Files with four dimensions or more, complex, RGB or RGBA
+images and separate ``.hdr``/``.img`` files are refused. Writing NIfTI files is not
+supported.
+
+.. code-block:: python
+
+    from sigima.io import ImageStackImportParam, read_images
+
+    selection = ImageStackImportParam.create(first_slice=12, last_slice=16)
+    images = read_images("volume.nii.gz", param=selection)
+    assert len(images) == 5
+
+Slices follow the native axes of the file: they are not necessarily axial, and their
+display is not an anatomical orientation. Pixel ``data[j, i]`` of the image of slice
+``k`` is voxel ``(i, j, k)`` of the file. Values are those computed by NiBabel,
+including the ``scl_slope`` and ``scl_inter`` scaling. They keep their data type
+when images support it; otherwise they are converted to a supported type only if no
+value changes (e.g. ``int8`` to ``int16``), and the file is refused otherwise.
+Non-finite values are kept, and no windowing or clipping is applied.
+
+Each image has local coordinates, with its origin at the center of pixel ``(0, 0)``.
+Pixel sizes are the norms of the first two columns of the affine transform of the
+file (sform, then qform, as chosen by NiBabel), in the unit declared by the file,
+when these columns are orthogonal. Without sform nor qform, the voxel sizes of the
+header are used. Otherwise (sheared slice plane, invalid sform, unknown unit), the
+image is in pixels and the reason is given in the metadata. The import provenance is
+stored in the ``nifti`` metadata of each image: version, shape of the file, slice
+index ``slice_index``, stored data type, sform and qform codes, origin of the affine
+transform (``affine_source``), affine transform ``affine`` when it is valid,
+calibration mode and the reason of a calibration in pixels. The position of voxel
+``(i, j, k)`` is ``affine @ [i, j, k, 1]``, in the RAS+ frame and in the declared unit
+when the affine transform comes from the sform or qform. The fallback transform
+(``affine_source`` is ``"fallback"``) is a convention: it does not give a known
+anatomical orientation. These metadata describe the import: they are not updated by
+later processing (e.g. cropping or rotation).
+
+.. note::
+
+    Importing a file is not a de-identification procedure: the file name, the source
+    path stored in the metadata and the pixels themselves may hold personal data.
+
 Format-aware image export
 ^^^^^^^^^^^^^^^^^^^^^^^^^
 
@@ -263,10 +345,13 @@ from sigima.io.image import (
     ImageExportOptionSpec,
     ImageExportParam,
     ImageIORegistry,
+    ImageStackImportParam,
+    ImageStackInfo,
     RawImageImportParam,
     encode_image_export_data,
     get_image_export_capabilities,
     get_image_export_writer_kwargs,
+    get_image_stack_info,
     get_supported_export_dtypes,
     prepare_image_export_preview,
     prepare_image_for_export,
@@ -286,6 +371,8 @@ __all__ = [
     "ImageExportOptionSpec",
     "ImageExportParam",
     "ImageIORegistry",
+    "ImageStackImportParam",
+    "ImageStackInfo",
     "RawImageImportParam",
     "SignalIORegistry",
     "UnsupportedFormatOperationError",
@@ -293,6 +380,7 @@ __all__ = [
     "encode_image_export_data",
     "get_image_export_capabilities",
     "get_image_export_writer_kwargs",
+    "get_image_stack_info",
     "get_supported_export_dtypes",
     "prepare_image_export_preview",
     "prepare_image_for_export",

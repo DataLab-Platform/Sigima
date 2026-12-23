@@ -20,6 +20,8 @@ build:
     pre_install:
       # Development builds may require dependency versions not yet released on PyPI
       - "python scripts/rtd_install_dev_deps.py"
+      # PyQt5 5.15.12 crashes when creating a QGuiApplication on Linux
+      - "python -m pip install PyQt5!=5.15.12"
     pre_build:
       # Start Xvfb before building docs
       - "Xvfb :99 -screen 0 1024x768x24 > /dev/null 2>&1 &"

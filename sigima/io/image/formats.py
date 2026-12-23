@@ -11,6 +11,8 @@ from __future__ import annotations
 import datetime
 import os.path as osp
 import re
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 
 import guidata.dataset as gds
 import imageio.v3 as iio
@@ -30,8 +32,13 @@ from sigima.io.enums import FileEncoding
 from sigima.io.image import funcs
 from sigima.io.image.base import (
     ImageFormatBase,
+    ImageStackFormatBase,
+    ImageStackImportParam,
+    ImageStackInfo,
     MultipleImagesFormatBase,
     SingleImageFormatBase,
+    get_slice_range,
+    iter_slice_indices,
 )
 from sigima.io.image.export import (
     get_image_export_capabilities,
@@ -40,6 +47,16 @@ from sigima.io.image.export import (
 )
 from sigima.objects.image import ImageObj, create_image
 from sigima.worker import CallbackWorkerProtocol
+
+try:
+    from imageio.plugins.spe import SpePlugin
+except ImportError:
+    SpePlugin = None
+
+try:
+    from imageio.plugins.tifffile_v3 import TifffilePlugin
+except ImportError:
+    TifffilePlugin = None
 
 
 class HDF5ImageFormat(ImageFormatBase):
@@ -184,7 +201,12 @@ def _decode_tiff_page(page: tifffile.TiffPage) -> np.ndarray:
     return _grayscale_from_samples(data) if data.ndim == 3 else data
 
 
-class ClassicsImageFormat(SingleImageFormatBase):
+def _is_tiff(filename: str) -> bool:
+    """Return True if the file has a TIFF extension."""
+    return osp.splitext(filename)[1].lower() in (".tif", ".tiff")
+
+
+class ClassicsImageFormat(ImageStackFormatBase, SingleImageFormatBase):
     """Object representing classic image file types"""
 
     FORMAT_INFO = FormatInfo(
@@ -193,6 +215,7 @@ class ClassicsImageFormat(SingleImageFormatBase):
         readable=True,
         writeable=True,
     )
+    PARTIAL_READ = True
 
     def read(
         self,
@@ -201,24 +224,94 @@ class ClassicsImageFormat(SingleImageFormatBase):
         *,
         param: gds.DataSet | None = None,
     ) -> list[ImageObj]:
-        """Read one image or all pages of a grayscale TIFF stack."""
-        if osp.splitext(filename)[1].lower() not in (".tif", ".tiff"):
-            return super().read(filename, worker, param=param)
-        self.validate_read_param(param)
-        images: list[ImageObj] = []
+        """Read one image, or a range of pages of a grayscale TIFF stack.
+
+        Args:
+            filename: File name.
+            worker: Callback worker object.
+            param: Range of pages of a TIFF file
+             (:class:`sigima.io.ImageStackImportParam`), or None to read every
+             page. Other formats accept no parameter.
+
+        Returns:
+            Images read.
+        """
+        if not _is_tiff(filename):
+            ImageFormatBase.validate_read_param(self, param)
+            return SingleImageFormatBase.read(self, filename, worker)
+        return super().read(filename, worker, param=param)
+
+    def get_stack_info(self, filename: str) -> ImageStackInfo | None:
+        """Describe the pages of a TIFF file without decoding them.
+
+        Args:
+            filename: File name.
+
+        Returns:
+            Description of the file, or None if it is not a TIFF file.
+        """
+        if not _is_tiff(filename):
+            return None
         # Do not follow references to other TIFF files in OME metadata.
         with tifffile.TiffFile(filename, _multifile=False) as tiff:
             pages = _get_tiff_pages(tiff, filename)
-            for index, page in enumerate(pages):
-                if worker is not None and worker.was_canceled():
-                    break
+            first = pages[0]
+            dtype = str(first.dtype)
+            return ImageStackInfo(
+                filename=filename,
+                format_name="TIFF",
+                width=int(first.imagewidth),
+                height=int(first.imagelength),
+                slice_count=len(pages),
+                data_dtype=dtype,
+                image_dtype=dtype,
+                axis="page",
+            )
+
+    def read_slices(
+        self,
+        filename: str,
+        info: ImageStackInfo,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None = None,
+    ) -> list[ImageObj]:
+        """Read a range of pages of a TIFF file, without decoding the others.
+
+        Args:
+            filename: File name.
+            info: Description of the file.
+            first: First index.
+            last: Last index (included).
+            worker: Callback worker object.
+
+        Returns:
+            Pages ``first`` to ``last``.
+        """
+        images: list[ImageObj] = []
+        with tifffile.TiffFile(filename, _multifile=False) as tiff:
+            pages = _get_tiff_pages(tiff, filename)
+            for index in iter_slice_indices(first, last, worker):
                 image = self._create_image_from_data(
-                    filename, _decode_tiff_page(page), index if len(pages) > 1 else None
+                    filename,
+                    _decode_tiff_page(pages[index]),
+                    index if len(pages) > 1 else None,
                 )
                 images.append(image)
-                if worker is not None:
-                    worker.set_progress((index + 1) / len(pages))
         return images
+
+    def read_first(self, filename: str) -> ImageObj:
+        """Read the image of a file, or the first page of a TIFF file.
+
+        Args:
+            filename: File name.
+
+        Returns:
+            First image.
+        """
+        if not _is_tiff(filename):
+            return self.read(filename)[0]
+        return super().read_first(filename)
 
     @staticmethod
     def read_data(filename: str) -> np.ndarray:
@@ -1132,6 +1225,56 @@ class AndorSIFImageFormat(MultipleImagesFormatBase):
         readable=True,
         writeable=False,
     )
+    PARTIAL_READ = True
+
+    def get_stack_info(self, filename: str) -> ImageStackInfo:
+        """Describe the frames of a file from its header.
+
+        Args:
+            filename: File name.
+
+        Returns:
+            Description of the file.
+        """
+        sif = funcs.SIFFile(filename)
+        return ImageStackInfo(
+            filename=filename,
+            format_name=self.info.name,
+            width=sif.width,
+            height=sif.height,
+            slice_count=sif.get_frame_count(),
+            data_dtype="float32",
+            image_dtype="float32",
+        )
+
+    def read_slices(
+        self,
+        filename: str,
+        info: ImageStackInfo,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None = None,
+    ) -> list[ImageObj]:
+        """Read a range of frames, without decoding the others.
+
+        Args:
+            filename: File name.
+            info: Description of the file.
+            first: First index.
+            last: Last index (included).
+            worker: Callback worker object.
+
+        Returns:
+            Frames ``first`` to ``last``.
+        """
+        images = []
+        sif = funcs.SIFFile(filename)
+        indices = iter_slice_indices(first, last, worker)
+        for index, data in sif.iter_frames(indices):
+            obj = self.create_object(filename, index=index)
+            obj.data = data
+            images.append(obj)
+        return images
 
     @staticmethod
     def read_data(filename: str) -> np.ndarray:
@@ -1146,7 +1289,144 @@ class AndorSIFImageFormat(MultipleImagesFormatBase):
         return funcs.imread_sif(filename)
 
 
-# Generate classes based on the information above:
+def _get_imageio_tiff_pages(tiff: tifffile.TiffFile) -> list[tifffile.TiffPage]:
+    """Use pages only when they represent the first series read by imageio."""
+    if tiff.is_ome or not tiff.series:
+        return []
+    series = tiff.series[0]
+    pages: list[tifffile.TiffPage] = []
+    for entry in series.pages:
+        if entry is None or entry.is_virtual or entry.parent is not tiff:
+            return []
+        page = entry.aspage() if isinstance(entry, tifffile.TiffFrame) else entry
+        pages.append(page)
+    if not pages:
+        return []
+    first = pages[0]
+    single_image_axes = first.axes == "YX" or (
+        first.axes in ("YXS", "SYX") and first.samplesperpixel in (2, 3, 4)
+    )
+    if (
+        len(pages) == 1
+        and series.shape == first.shape
+        and series.axes == first.axes
+        and single_image_axes
+    ):
+        return pages
+    if (
+        len(series.axes) == 3
+        and series.axes[0] not in "XYS"
+        and series.axes[1:] == "YX"
+        and series.shape == (len(pages), *first.shape)
+        and all(
+            page.axes == "YX"
+            and page.shape == first.shape
+            and page.dtype == series.dtype
+            for page in pages
+        )
+    ):
+        return pages
+    return []
+
+
+class ImageioImageFormatBase(MultipleImagesFormatBase):
+    """Select images by index when the imageio backend and layout allow it."""
+
+    @staticmethod
+    def read_data(filename: str) -> np.ndarray:
+        """Read the full image or stack using imageio."""
+        return iio.imread(filename)
+
+    @contextmanager
+    def _open_stack(
+        self, filename: str
+    ) -> Iterator[
+        np.ndarray | tuple[ImageStackInfo, Callable[[int], np.ndarray], bool]
+    ]:
+        """Open a selective reader, or decode the array with the usual backend."""
+        with iio.imopen(filename, "r") as reader:
+            if SpePlugin is not None and isinstance(reader, SpePlugin):
+                props = reader.properties(index=...)
+                count, height, width = props.shape
+                dtype = str(props.dtype)
+                yield (
+                    ImageStackInfo(
+                        filename, self.info.name, width, height, count, dtype, dtype
+                    ),
+                    lambda index: reader.read(index=index),
+                    True,
+                )
+                return
+            if TifffilePlugin is not None and isinstance(reader, TifffilePlugin):
+                with tifffile.TiffFile(filename) as tiff:
+                    pages = _get_imageio_tiff_pages(tiff)
+                    if pages:
+                        first = pages[0]
+                        dtype = str(first.dtype)
+                        yield (
+                            ImageStackInfo(
+                                filename,
+                                self.info.name,
+                                first.imagewidth,
+                                first.imagelength,
+                                len(pages),
+                                dtype,
+                                dtype,
+                            ),
+                            lambda index: _decode_tiff_page(pages[index]),
+                            first.axes == "YX" and len(tiff.series[0].shape) == 3,
+                        )
+                        return
+            yield np.asarray(reader.read())
+
+    def get_stack_info(self, filename: str) -> ImageStackInfo:
+        """Describe the images without decoding them where supported."""
+        with self._open_stack(filename) as source:
+            if isinstance(source, np.ndarray):
+                return self.create_stack_info(filename, source)
+            return source[0]
+
+    def read(
+        self,
+        filename: str,
+        worker: CallbackWorkerProtocol | None = None,
+        *,
+        param: gds.DataSet | None = None,
+    ) -> list[ImageObj]:
+        """Read the selected range with the best available backend."""
+        self.validate_read_param(param)
+        assert param is None or isinstance(param, ImageStackImportParam)
+        if worker is not None and worker.was_canceled():
+            return []
+        with self._open_stack(filename) as source:
+            if isinstance(source, np.ndarray):
+                return self._read_decoded_stack(filename, source, worker, param)
+            info, read_frame, index_single_frame = source
+            first, last = get_slice_range(info, param)
+            images = []
+            for index in iter_slice_indices(first, last, worker):
+                # SPE has a frame axis even for a single frame, unlike a TIFF page.
+                frame_index = index if info.is_stack or index_single_frame else None
+                image = self.create_object(filename, index=frame_index)
+                image.data = read_frame(index)
+                images.append(image)
+            return self.finish_stack(info, first, images, worker)
+
+    def read_slices(
+        self,
+        filename: str,
+        info: ImageStackInfo,
+        first: int,
+        last: int,
+        worker: CallbackWorkerProtocol | None = None,
+    ) -> list[ImageObj]:
+        """Read an inclusive range, validating the file when opened again."""
+        del info
+        return self.read(
+            filename, worker, param=ImageStackImportParam.create(first, last)
+        )
+
+
 def generate_imageio_format_classes(
     imageio_formats: list[list[str, str]]
     | list[tuple[str, str]]
@@ -1163,14 +1443,9 @@ def generate_imageio_format_classes(
             "FORMAT_INFO": FormatInfo(
                 name=name, extensions=extensions, readable=True, writeable=False
             ),
-            "read_data": staticmethod(
-                lambda filename: iio.imread(filename, index=None)
-            ),
         }
         class_name = extensions.split()[0].split(".")[1].upper() + "ImageFormat"
-        globals()[class_name] = type(
-            class_name, (MultipleImagesFormatBase,), class_dict
-        )
+        globals()[class_name] = type(class_name, (ImageioImageFormatBase,), class_dict)
 
 
 generate_imageio_format_classes()
