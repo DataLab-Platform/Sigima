@@ -111,7 +111,8 @@ jobs:
     - name: Install quality dependencies
       if: ${{ matrix.python-version == '3.13' }}
       run: |
-        python -m pip install -e ".[dev,test,qt,plotly]" matplotlib
+        # PyQt5 5.15.12 crashes when creating a QGuiApplication on Linux
+        python -m pip install -e ".[dev,test,qt,plotly]" matplotlib "PyQt5 != 5.15.12"
     - name: Verify optional visualization backends
       if: ${{ matrix.python-version == '3.13' }}
       run: |
